@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from pyspark.sql import DataFrame
+from pyspark.sql import functions as F
 
 from src.contracts.models import DatasetContract, RuleContract, SchemaContract
 
@@ -38,8 +39,8 @@ class DQEngine:
     def __init__(self) -> None:
         self._handlers = {
             "schema_contract": self._check_schema_contract,
-            "completeness": self._check_not_implemented,
-            "uniqueness": self._check_not_implemented,
+            "completeness": self._check_completeness,
+            "uniqueness": self._check_uniqueness,
             "range": self._check_not_implemented,
             "enum": self._check_not_implemented,
             "regex": self._check_not_implemented,
@@ -102,6 +103,97 @@ class DQEngine:
             records_failed=len(missing_columns) + len(unexpected_columns) + len(dtype_mismatches),
             threshold="schema must exactly match contract",
             details=details,
+        )
+
+    def _check_completeness(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        if column_name is None:
+            raise ValueError("completeness rule requires a column")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+
+        summary = (
+            df.select(
+                F.count(F.lit(1)).alias("records_checked"),
+                F.sum(F.when(self._missing_value_expression(df, column_name), 1).otherwise(0)).alias(
+                    "records_failed"
+                ),
+            )
+            .collect()[0]
+        )
+        records_checked = int(summary["records_checked"])
+        records_failed = int(summary["records_failed"] or 0)
+        max_null_rate = rule.max_null_rate if rule.max_null_rate is not None else 0.0
+        failure_rate = 0.0 if records_checked == 0 else records_failed / records_checked
+        passed = failure_rate <= max_null_rate
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold=f"null rate <= {max_null_rate:.4f}",
+            details=(
+                f"column {column_name} null rate {failure_rate:.4f} "
+                f"({records_failed}/{records_checked} rows)"
+            ),
+        )
+
+    def _check_uniqueness(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        if column_name is None:
+            raise ValueError("uniqueness rule requires a column")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+
+        records_checked = df.count()
+        duplicate_groups = (
+            df.where(F.col(column_name).isNotNull())
+            .groupBy(column_name)
+            .count()
+            .where(F.col("count") > 1)
+        )
+        duplicate_summary = duplicate_groups.select(
+            F.count(F.lit(1)).alias("duplicate_keys"),
+            F.sum(F.col("count")).alias("records_failed"),
+        ).collect()[0]
+        duplicate_keys = int(duplicate_summary["duplicate_keys"])
+        records_failed = int(duplicate_summary["records_failed"] or 0)
+        sample_duplicates = [
+            row[column_name]
+            for row in duplicate_groups.orderBy(F.col("count").desc(), F.col(column_name)).limit(5).collect()
+        ]
+        passed = records_failed == 0
+
+        duplicate_preview = ", ".join(str(value) for value in sample_duplicates) or "none"
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold="duplicate rows = 0",
+            details=(
+                f"column {column_name} has {duplicate_keys} duplicate key groups; "
+                f"sample values: {duplicate_preview}"
+            ),
         )
 
     def _check_not_implemented(
@@ -169,6 +261,30 @@ class DQEngine:
         if rule.references:
             return f"{rule.references.dataset}.{rule.references.column}"
         return None
+
+    def _missing_value_expression(self, df: DataFrame, column_name: str) -> Any:
+        field = df.schema[column_name]
+        expression = F.col(column_name).isNull()
+        if field.dataType.simpleString() in {"double", "float"}:
+            expression = expression | F.isnan(F.col(column_name))
+        return expression
+
+    def _build_missing_column_result(
+        self,
+        df: DataFrame,
+        rule: RuleContract,
+        business_date: date,
+    ) -> DQResult:
+        records_checked = df.count()
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=False,
+            records_checked=records_checked,
+            records_failed=records_checked,
+            threshold="column must exist",
+            details=f"column {rule.column} is missing from dataframe",
+        )
 
 
 def expected_schema(contract: DatasetContract) -> list[tuple[str, str]]:

@@ -11,7 +11,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from src.contracts import DatasetContract, load_all_contracts
-from src.dq import DQResult, profile_dataset
+from src.dq import DQEngine, DQResult, profile_dataset
 from src.metastore import Metastore
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -27,9 +27,15 @@ class DatasetRunArtifacts:
     contract: DatasetContract
     data_path: Path
     dataframe: DataFrame
+    run_id: str
+    row_count: int
     schema_hash: str
+    previous_schema_hash: str | None
+    schema_drift_detected: bool
     profile: dict[str, Any]
     check_results: list[DQResult]
+    pass_rate: float
+    status: str
 
 
 @dataclass(slots=True)
@@ -47,26 +53,72 @@ def run_pipeline(
     store: Metastore,
     contracts: Sequence[DatasetContract] | None = None,
 ) -> PipelineRunArtifacts:
-    """Load the datasets for one business date and prepare Day 4 run artifacts."""
-    del store
+    """Load datasets, run DQ, and persist run results for one business date."""
+    store.bootstrap()
     contract_list = list(contracts) if contracts is not None else load_all_contracts()
     contracts_by_id = {contract.dataset.id: contract for contract in contract_list}
     selected_ids = resolve_selected_dataset_ids(dataset_ids, contracts_by_id)
     loaded_frames = load_related_datasets(selected_ids, contracts_by_id, business_date, spark)
+    engine = DQEngine(store=store)
 
     dataset_artifacts: list[DatasetRunArtifacts] = []
     for dataset_id in selected_ids:
         contract = contracts_by_id[dataset_id]
         dataframe = loaded_frames[dataset_id]
+        run_id = store.start_run(dataset_id, business_date)
+        row_count = dataframe.count()
+        schema_hash = compute_schema_hash(dataframe)
+        previous_schema_hash = store.get_dataset_schema_hash(dataset_id)
+        schema_drift_detected = (
+            previous_schema_hash is not None and previous_schema_hash != schema_hash
+        )
+        profile = profile_dataset(dataframe, business_date)
+
+        try:
+            check_results = engine.run(
+                df=dataframe,
+                contract=contract,
+                business_date=business_date,
+                related_datasets=loaded_frames,
+                run_id=run_id,
+            )
+            pass_rate = calculate_pass_rate(check_results)
+            persist_dataset_run(
+                store=store,
+                dataset_id=dataset_id,
+                run_id=run_id,
+                data_path=dataset_path_for(dataset_id, business_date),
+                schema_hash=schema_hash,
+                row_count=row_count,
+                pass_rate=pass_rate,
+                check_results=check_results,
+            )
+            status = "succeeded"
+        except Exception as exc:
+            store.finish_run(
+                run_id=run_id,
+                status="failed",
+                row_count=row_count,
+                schema_hash=schema_hash,
+                error_message=str(exc),
+            )
+            raise
+
         dataset_artifacts.append(
             DatasetRunArtifacts(
                 dataset_id=dataset_id,
                 contract=contract,
                 data_path=dataset_path_for(dataset_id, business_date),
                 dataframe=dataframe,
-                schema_hash=compute_schema_hash(dataframe),
-                profile=profile_dataset(dataframe, business_date),
-                check_results=[],
+                run_id=run_id,
+                row_count=row_count,
+                schema_hash=schema_hash,
+                previous_schema_hash=previous_schema_hash,
+                schema_drift_detected=schema_drift_detected,
+                profile=profile,
+                check_results=check_results,
+                pass_rate=pass_rate,
+                status=status,
             )
         )
 
@@ -210,3 +262,43 @@ def compute_schema_hash(df: DataFrame) -> str:
     ]
     encoded_payload = json.dumps(schema_payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(encoded_payload).hexdigest()
+
+
+def calculate_pass_rate(check_results: Sequence[DQResult]) -> float:
+    """Summarize a dataset run as the share of checks that passed."""
+    if not check_results:
+        return 1.0
+    passed_checks = sum(1 for result in check_results if result.passed)
+    return passed_checks / len(check_results)
+
+
+def persist_dataset_run(
+    store: Metastore,
+    dataset_id: str,
+    run_id: str,
+    data_path: Path,
+    schema_hash: str,
+    row_count: int,
+    pass_rate: float,
+    check_results: Sequence[DQResult],
+) -> None:
+    """Write one dataset run and all of its checks to the metastore."""
+    with store.transaction():
+        store.update_dataset_runtime_metadata(
+            dataset_id=dataset_id,
+            source_path=str(data_path),
+            schema_hash=schema_hash,
+        )
+        for check_result in check_results:
+            store.record_check(
+                run_id=run_id,
+                dataset_id=dataset_id,
+                check_result=check_result.as_record(),
+            )
+        store.finish_run(
+            run_id=run_id,
+            status="succeeded",
+            row_count=row_count,
+            schema_hash=schema_hash,
+            pass_rate=pass_rate,
+        )

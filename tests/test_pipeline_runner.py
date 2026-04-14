@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
+from pathlib import Path
 
 import pytest
 
 from src.contracts import DatasetContract
+from src.dq import DQResult
+from src.metastore import Metastore
 from src.pipeline import (
     DEMO_START_DATE,
     business_date_to_day_number,
+    calculate_pass_rate,
+    persist_dataset_run,
     resolve_required_dataset_ids,
     resolve_selected_dataset_ids,
 )
@@ -99,3 +104,114 @@ def test_resolve_required_dataset_ids_adds_reference_dependencies() -> None:
     required_ids = resolve_required_dataset_ids(["claims"], contracts_by_id)
 
     assert required_ids == ["claims", "contracts", "cedents"]
+
+
+def test_calculate_pass_rate_uses_fraction_of_passed_checks() -> None:
+    results = [
+        DQResult(
+            rule_id="rule.a",
+            rule_name="A",
+            rule_type="completeness",
+            severity="warning",
+            column_ref="col_a",
+            passed=True,
+            records_checked=10,
+            records_failed=0,
+            failure_rate=0.0,
+            threshold="<= 0",
+            details="ok",
+            checked_at=datetime.now(timezone.utc),
+            business_date=date(2025, 1, 1),
+        ),
+        DQResult(
+            rule_id="rule.b",
+            rule_name="B",
+            rule_type="regex",
+            severity="warning",
+            column_ref="col_b",
+            passed=False,
+            records_checked=10,
+            records_failed=2,
+            failure_rate=0.2,
+            threshold="match",
+            details="bad",
+            checked_at=datetime.now(timezone.utc),
+            business_date=date(2025, 1, 1),
+        ),
+    ]
+
+    assert calculate_pass_rate(results) == 0.5
+
+
+def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> None:
+    store = Metastore(tmp_path / "metastore.duckdb")
+    store.bootstrap()
+    store.upsert_dataset(
+        {
+            "dataset_id": "claims",
+            "dataset_name": "Claims",
+            "domain": "claims",
+            "tier": 1,
+            "sensitivity": "confidential",
+            "owner_team": "claims-analytics",
+            "business_owner": "owner@example.com",
+            "data_steward": "steward@example.com",
+            "sla_freshness_hours": 24,
+            "description": "Claims dataset",
+        }
+    )
+    run_id = store.start_run("claims", date(2025, 1, 1))
+    check_result = DQResult(
+        rule_id="completeness.claim_id",
+        rule_name="Claim id completeness",
+        rule_type="completeness",
+        severity="critical",
+        column_ref="claim_id",
+        passed=True,
+        records_checked=10,
+        records_failed=0,
+        failure_rate=0.0,
+        threshold="null rate <= 0",
+        details="all claim ids were populated",
+        checked_at=datetime.now(timezone.utc),
+        business_date=date(2025, 1, 1),
+    )
+
+    persist_dataset_run(
+        store=store,
+        dataset_id="claims",
+        run_id=run_id,
+        data_path=Path("data/raw/day_1/claims.csv"),
+        schema_hash="abc123",
+        row_count=10,
+        pass_rate=1.0,
+        check_results=[check_result],
+    )
+
+    run_row = store.connect().execute(
+        """
+        SELECT status, row_count, schema_hash, pass_rate
+        FROM runs
+        WHERE run_id = ?
+        """,
+        [run_id],
+    ).fetchone()
+    check_row = store.connect().execute(
+        """
+        SELECT dataset_id, rule_id, passed
+        FROM checks
+        WHERE run_id = ?
+        """,
+        [run_id],
+    ).fetchone()
+    dataset_row = store.connect().execute(
+        """
+        SELECT source_path, current_schema_hash
+        FROM datasets
+        WHERE dataset_id = 'claims'
+        """
+    ).fetchone()
+
+    assert run_row == ("succeeded", 10, "abc123", 1.0)
+    assert check_row == ("claims", "completeness.claim_id", True)
+    assert dataset_row == ("data/raw/day_1/claims.csv", "abc123")

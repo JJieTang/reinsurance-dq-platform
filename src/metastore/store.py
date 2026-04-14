@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
 import json
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -38,6 +39,19 @@ class Metastore:
         """Create the metastore tables if they do not already exist."""
         schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
         self.connect().execute(schema_sql)
+
+    @contextmanager
+    def transaction(self) -> Any:
+        """Wrap a block in a DuckDB transaction."""
+        connection = self.connect()
+        connection.execute("BEGIN")
+        try:
+            yield connection
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        else:
+            connection.execute("COMMIT")
 
     def start_run(
         self,
@@ -163,6 +177,38 @@ class Metastore:
                 now,
                 now,
             ],
+        )
+
+    def get_dataset_schema_hash(self, dataset_id: str) -> str | None:
+        """Return the current stored schema hash for a dataset, if any."""
+        row = self.connect().execute(
+            """
+            SELECT current_schema_hash
+            FROM datasets
+            WHERE dataset_id = ?
+            """,
+            [dataset_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return row[0]
+
+    def update_dataset_runtime_metadata(
+        self,
+        dataset_id: str,
+        source_path: str | None,
+        schema_hash: str,
+    ) -> None:
+        """Persist runtime metadata learned during a pipeline run."""
+        self.connect().execute(
+            """
+            UPDATE datasets
+            SET source_path = ?,
+                current_schema_hash = ?,
+                updated_at = ?
+            WHERE dataset_id = ?
+            """,
+            [source_path, schema_hash, _utc_now(), dataset_id],
         )
 
     def record_check(

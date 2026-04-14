@@ -49,7 +49,7 @@ class DQEngine:
             "regex": self._check_regex,
             "date_consistency": self._check_date_consistency,
             "referential_integrity": self._check_referential_integrity,
-            "freshness": self._check_not_implemented,
+            "freshness": self._check_freshness,
             "volume": self._check_volume,
         }
 
@@ -518,6 +518,60 @@ class DQEngine:
             ),
         )
 
+    def _check_freshness(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        max_age_hours = rule.max_age_hours
+        if column_name is None or max_age_hours is None:
+            raise ValueError("freshness rule requires a column and max_age_hours")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+
+        latest_value = (
+            df.where(~self._missing_value_expression(df, column_name))
+            .select(F.max(F.col(column_name)).alias("latest_value"))
+            .collect()[0]["latest_value"]
+        )
+        if latest_value is None:
+            return self._build_result(
+                rule=rule,
+                business_date=business_date,
+                passed=False,
+                records_checked=0,
+                records_failed=0,
+                threshold=f"max age <= {max_age_hours} hours",
+                details=f"column {column_name} has no non-null values for freshness evaluation",
+            )
+
+        latest_timestamp = _coerce_to_utc_datetime(latest_value)
+        business_timestamp = datetime.combine(
+            business_date,
+            datetime.max.time(),
+            tzinfo=timezone.utc,
+        )
+        age_hours = (business_timestamp - latest_timestamp).total_seconds() / 3600
+        passed = age_hours <= max_age_hours
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=1,
+            records_failed=0 if passed else 1,
+            threshold=f"max age <= {max_age_hours} hours",
+            details=(
+                f"latest {column_name} value is {latest_value}; "
+                f"freshness age is {age_hours:.2f} hours"
+            ),
+        )
+
     def _check_not_implemented(
         self,
         df: DataFrame,
@@ -774,3 +828,13 @@ def required_columns(contract: DatasetContract) -> list[SchemaContract]:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _coerce_to_utc_datetime(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time(), tzinfo=timezone.utc)
+    raise TypeError(f"Unsupported freshness value type: {type(value)!r}")

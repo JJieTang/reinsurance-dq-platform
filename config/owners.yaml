@@ -1,0 +1,31 @@
+teams:
+  - id: underwriting-platform
+    name: Underwriting Platform
+    manager: martin.keller@example.com
+    slack_channel: "#uwd-platform-oncall"
+    pager_rotation: uwd-platform-primary
+    responsibilities:
+      - cedent master data
+      - contract ingestion
+      - underwriting reference controls
+
+  - id: claims-analytics
+    name: Claims Analytics
+    manager: claire.meier@example.com
+    slack_channel: "#claims-analytics-oncall"
+    pager_rotation: claims-analytics-primary
+    responsibilities:
+      - claims quality controls
+      - loss ratio monitoring
+      - incident triage for claims datasets
+
+  - id: governance-office
+    name: Data Governance Office
+    manager: governance.ops@example.com
+    slack_channel: "#data-governance-office"
+    pager_rotation: governance-duty
+    responsibilities:
+      - glossary stewardship
+      - certification review
+      - lineage curation
+

@@ -1,0 +1,60 @@
+nodes:
+  - id: source.freMTPL2freq
+    label: freMTPL2 Frequency
+    layer: source
+    dataset: source.freMTPL2freq
+
+  - id: source.freMTPL2sev
+    label: freMTPL2 Severity
+    layer: source
+    dataset: source.freMTPL2sev
+
+  - id: raw.cedents
+    label: Raw Cedents
+    layer: raw
+    dataset: cedents
+
+  - id: raw.contracts
+    label: Raw Contracts
+    layer: raw
+    dataset: contracts
+
+  - id: raw.claims
+    label: Raw Claims
+    layer: raw
+    dataset: claims
+
+  - id: curated.claims_enriched
+    label: Curated Claims Enriched
+    layer: curated
+    dataset: claims
+
+  - id: reporting.loss_ratios
+    label: Reporting Loss Ratios
+    layer: reporting
+    dataset: claims
+
+edges:
+  - from: source.freMTPL2freq
+    to: raw.claims
+    transformation: policy features mapped onto internal contracts
+
+  - from: source.freMTPL2sev
+    to: raw.claims
+    transformation: claim severity imported as claim amount
+
+  - from: raw.cedents
+    to: raw.contracts
+    transformation: cedent identifier propagated into treaty records
+
+  - from: raw.contracts
+    to: raw.claims
+    transformation: contract and premium context attached to mapped claims
+
+  - from: raw.claims
+    to: curated.claims_enriched
+    transformation: quality checks and profiling enrich claim records
+
+  - from: curated.claims_enriched
+    to: reporting.loss_ratios
+    transformation: aggregate claims and premium metrics for reporting

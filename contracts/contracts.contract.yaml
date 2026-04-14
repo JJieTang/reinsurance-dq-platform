@@ -1,0 +1,154 @@
+dataset:
+  id: contracts
+  name: Reinsurance Contracts
+  domain: underwriting
+  tier: 1
+  sensitivity: confidential
+  owner_team: underwriting-platform
+  business_owner: nina.baumann@example.com
+  data_steward: governance.ops@example.com
+  sla_freshness_hours: 24
+  description: >
+    Core treaty register used for cedent linkage, premium reporting, and quality monitoring.
+
+schema_contract:
+  - name: contract_id
+    dtype: string
+    required: true
+    glossary_term: contract_identifier
+  - name: cedent_id
+    dtype: string
+    required: true
+    glossary_term: cedent_identifier
+  - name: treaty_type
+    dtype: string
+    required: true
+    glossary_term: treaty_type
+  - name: inception_date
+    dtype: date
+    required: true
+    glossary_term: contract_inception_date
+  - name: expiry_date
+    dtype: date
+    required: true
+    glossary_term: contract_expiry_date
+  - name: premium_eur
+    dtype: double
+    required: true
+    glossary_term: gross_written_premium
+  - name: currency
+    dtype: string
+    required: true
+    glossary_term: currency_code
+  - name: line_of_business
+    dtype: string
+    required: true
+    glossary_term: line_of_business
+
+rules:
+  - id: completeness.contract_id
+    type: completeness
+    column: contract_id
+    max_null_rate: 0.0
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Contract identifier must never be null.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
+  - id: uniqueness.contract_id
+    type: uniqueness
+    column: contract_id
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Contract identifier must be unique.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
+  - id: referential.cedent_id_exists
+    type: referential_integrity
+    column: cedent_id
+    references:
+      dataset: cedents
+      column: cedent_id
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    quarantine: true
+    description: Every contract must reference a known cedent.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
+  - id: enum.treaty_type
+    type: enum
+    column: treaty_type
+    allowed_values: [quota_share, surplus, excess_of_loss, stop_loss]
+    severity: warning
+    owner: underwriting-platform
+    description: Treaty type must use the approved taxonomy.
+    slo:
+      target_pass_rate: 0.99
+      window_days: 30
+
+  - id: enum.line_of_business
+    type: enum
+    column: line_of_business
+    allowed_values: [motor, property, liability, marine, agriculture]
+    severity: warning
+    owner: underwriting-platform
+    description: Line of business must be in the curated insurance vocabulary.
+    slo:
+      target_pass_rate: 0.99
+      window_days: 30
+
+  - id: regex.currency
+    type: regex
+    column: currency
+    pattern: "^[A-Z]{3}$"
+    severity: warning
+    owner: underwriting-platform
+    description: Currency should use ISO3-style codes.
+    slo:
+      target_pass_rate: 0.99
+      window_days: 30
+
+  - id: range.premium_eur
+    type: range
+    column: premium_eur
+    min_value: 0
+    max_value: 2000000
+    severity: warning
+    owner: underwriting-platform
+    description: Premium should stay within the plausible sandbox range.
+    slo:
+      target_pass_rate: 0.99
+      window_days: 30
+
+  - id: date_consistency.cover_period
+    type: date_consistency
+    start_column: inception_date
+    end_column: expiry_date
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Expiry date must be later than inception date.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
+  - id: volume.contracts_stable
+    type: volume
+    baseline: rolling_mean_7d
+    tolerance_sigma: 3
+    severity: warning
+    owner: underwriting-platform
+    description: Contract volumes should remain stable day over day.
+    slo:
+      target_pass_rate: 0.95
+      window_days: 30
+

@@ -1,0 +1,92 @@
+dataset:
+  id: cedents
+  name: Cedent Master
+  domain: underwriting
+  tier: 1
+  sensitivity: internal
+  owner_team: underwriting-platform
+  business_owner: martin.keller@example.com
+  data_steward: governance.ops@example.com
+  sla_freshness_hours: 24
+  description: >
+    Master list of cedent organizations that place reinsurance business with the platform.
+
+schema_contract:
+  - name: cedent_id
+    dtype: string
+    required: true
+    glossary_term: cedent_identifier
+  - name: cedent_name
+    dtype: string
+    required: true
+    glossary_term: cedent_name
+  - name: country
+    dtype: string
+    required: true
+    glossary_term: country_code
+  - name: rating
+    dtype: string
+    required: true
+    glossary_term: credit_rating
+  - name: onboarded_date
+    dtype: date
+    required: true
+    glossary_term: onboarding_date
+
+rules:
+  - id: completeness.cedent_id
+    type: completeness
+    column: cedent_id
+    max_null_rate: 0.0
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Cedent identifier must always be present.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
+  - id: uniqueness.cedent_id
+    type: uniqueness
+    column: cedent_id
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Cedent identifier must be unique.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
+  - id: enum.rating
+    type: enum
+    column: rating
+    allowed_values: [AAA, AA, A, BBB, BB, B]
+    severity: warning
+    owner: underwriting-platform
+    description: Cedent ratings must stay within the approved scale.
+    slo:
+      target_pass_rate: 0.99
+      window_days: 30
+
+  - id: regex.country
+    type: regex
+    column: country
+    pattern: "^[A-Z]{2}$"
+    severity: warning
+    owner: underwriting-platform
+    description: Country code must be ISO2-like.
+    slo:
+      target_pass_rate: 0.99
+      window_days: 30
+
+  - id: freshness.cedents_daily
+    type: freshness
+    column: onboarded_date
+    max_age_hours: 24
+    severity: warning
+    owner: underwriting-platform
+    description: Cedent master should be refreshed daily.
+    slo:
+      target_pass_rate: 0.95
+      window_days: 30
+

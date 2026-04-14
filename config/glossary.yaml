@@ -1,0 +1,178 @@
+terms:
+  - id: cedent_identifier
+    name: Cedent Identifier
+    domain: underwriting
+    definition: Unique business key for a cedent organization.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: cedents
+        column: cedent_id
+      - dataset: contracts
+        column: cedent_id
+      - dataset: claims
+        column: cedent_id
+
+  - id: cedent_name
+    name: Cedent Name
+    domain: underwriting
+    definition: Human-readable legal or trading name of the cedent.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: cedents
+        column: cedent_name
+
+  - id: country_code
+    name: Country Code
+    domain: reference
+    definition: ISO2 country code associated with an entity or exposure.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: cedents
+        column: country
+
+  - id: credit_rating
+    name: Credit Rating
+    domain: risk
+    definition: Simplified cedent credit quality band used for monitoring.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: cedents
+        column: rating
+
+  - id: onboarding_date
+    name: Onboarding Date
+    domain: governance
+    definition: Date when a record was introduced into platform coverage.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: cedents
+        column: onboarded_date
+
+  - id: contract_identifier
+    name: Contract Identifier
+    domain: underwriting
+    definition: Unique key for a reinsurance contract record.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: contract_id
+      - dataset: claims
+        column: contract_id
+
+  - id: treaty_type
+    name: Treaty Type
+    domain: underwriting
+    definition: Reinsurance treaty structure such as quota share or excess of loss.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: treaty_type
+
+  - id: contract_inception_date
+    name: Contract Inception Date
+    domain: underwriting
+    definition: Date when a contract first becomes effective.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: inception_date
+
+  - id: contract_expiry_date
+    name: Contract Expiry Date
+    domain: underwriting
+    definition: Date when a contract ceases to be effective.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: expiry_date
+
+  - id: gross_written_premium
+    name: Gross Written Premium
+    domain: finance
+    definition: Premium amount booked on the contract before deductions.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: premium_eur
+
+  - id: currency_code
+    name: Currency Code
+    domain: reference
+    definition: ISO-like currency code describing the monetary denomination.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: currency
+
+  - id: line_of_business
+    name: Line of Business
+    domain: underwriting
+    definition: Insurance segment used to group contract portfolios.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: contracts
+        column: line_of_business
+
+  - id: claim_identifier
+    name: Claim Identifier
+    domain: claims
+    definition: Unique key for an individual claim record.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: claim_id
+
+  - id: source_policy_identifier
+    name: Source Policy Identifier
+    domain: claims
+    definition: Original policy key from the freMTPL source data.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: source_policy_id
+
+  - id: claim_amount
+    name: Claim Amount
+    domain: claims
+    definition: Monetary amount paid or reserved on a claim.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: claim_amount_eur
+
+  - id: claim_status
+    name: Claim Status
+    domain: claims
+    definition: Operational lifecycle state of a claim such as open or closed.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: claim_status
+
+  - id: loss_date
+    name: Loss Date
+    domain: claims
+    definition: Date when the insured loss event occurred.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: loss_date
+
+  - id: reported_date
+    name: Reported Date
+    domain: claims
+    definition: Date when the claim was reported into the system.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: reported_date
+
+  - id: loss_ratio
+    name: Loss Ratio
+    domain: claims
+    definition: Ratio of claim amount to contract premium for monitoring profitability.
+    owner: governance.ops@example.com
+    used_in:
+      - dataset: claims
+        column: loss_ratio
+

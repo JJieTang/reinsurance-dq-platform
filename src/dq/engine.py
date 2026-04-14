@@ -103,7 +103,8 @@ class DQEngine:
                 actual_columns[column.name],
             )
             for column in contract.schema_contract
-            if column.name in actual_columns and actual_columns[column.name] != column.dtype
+            if column.name in actual_columns
+            and not _dtypes_match(column.dtype, actual_columns[column.name])
         ]
 
         details = self._build_schema_details(missing_columns, unexpected_columns, dtype_mismatches)
@@ -184,16 +185,14 @@ class DQEngine:
             .count()
             .where(F.col("count") > 1)
         )
-        duplicate_summary = duplicate_groups.select(
+        duplicate_summary = duplicate_groups.agg(
             F.count(F.lit(1)).alias("duplicate_keys"),
             F.sum(F.col("count")).alias("records_failed"),
+            F.slice(F.sort_array(F.collect_set(F.col(column_name))), 1, 5).alias("sample_duplicates"),
         ).collect()[0]
         duplicate_keys = int(duplicate_summary["duplicate_keys"])
         records_failed = int(duplicate_summary["records_failed"] or 0)
-        sample_duplicates = [
-            row[column_name]
-            for row in duplicate_groups.orderBy(F.col("count").desc(), F.col(column_name)).limit(5).collect()
-        ]
+        sample_duplicates = duplicate_summary["sample_duplicates"] or []
         passed = records_failed == 0
 
         duplicate_preview = ", ".join(str(value) for value in sample_duplicates) or "none"
@@ -501,6 +500,7 @@ class DQEngine:
         lower_bound = baseline_mean - (sigma * baseline_stddev)
         upper_bound = baseline_mean + (sigma * baseline_stddev)
         if baseline_stddev == 0:
+            # A perfectly flat history means any deviation is anomalous.
             passed = current_row_count == int(baseline_mean)
         else:
             passed = lower_bound <= current_row_count <= upper_bound
@@ -571,17 +571,6 @@ class DQEngine:
                 f"freshness age is {age_hours:.2f} hours"
             ),
         )
-
-    def _check_not_implemented(
-        self,
-        df: DataFrame,
-        contract: DatasetContract,
-        rule: RuleContract,
-        business_date: date,
-        related_datasets: dict[str, DataFrame],
-    ) -> DQResult:
-        del df, contract, business_date, related_datasets
-        raise NotImplementedError(f"Rule type '{rule.type}' is scaffolded but not implemented yet.")
 
     def _build_result(
         self,
@@ -837,4 +826,55 @@ def _coerce_to_utc_datetime(value: Any) -> datetime:
         return value.astimezone(timezone.utc)
     if isinstance(value, date):
         return datetime.combine(value, datetime.min.time(), tzinfo=timezone.utc)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ValueError("Cannot coerce an empty string to datetime")
+
+        iso_text = text.replace("Z", "+00:00")
+        try:
+            parsed_datetime = datetime.fromisoformat(iso_text)
+        except ValueError:
+            parsed_date = date.fromisoformat(text)
+            return datetime.combine(parsed_date, datetime.min.time(), tzinfo=timezone.utc)
+
+        if parsed_datetime.tzinfo is None:
+            return parsed_datetime.replace(tzinfo=timezone.utc)
+        return parsed_datetime.astimezone(timezone.utc)
     raise TypeError(f"Unsupported freshness value type: {type(value)!r}")
+
+
+def _dtypes_match(expected_dtype: str, actual_dtype: str) -> bool:
+    return _normalize_dtype(expected_dtype) == _normalize_dtype(actual_dtype)
+
+
+def _normalize_dtype(dtype: str) -> str:
+    text = dtype.strip().lower()
+    if text.startswith("decimal("):
+        return "decimal"
+
+    aliases = {
+        "str": "string",
+        "string": "string",
+        "varchar": "string",
+        "char": "string",
+        "text": "string",
+        "bool": "boolean",
+        "boolean": "boolean",
+        "date": "date",
+        "timestamp": "timestamp",
+        "timestamp_ntz": "timestamp",
+        "float": "float",
+        "double": "double",
+        "real": "double",
+        "tinyint": "int",
+        "smallint": "int",
+        "short": "int",
+        "int": "int",
+        "integer": "int",
+        "int32": "int",
+        "long": "long",
+        "bigint": "long",
+        "int64": "long",
+    }
+    return aliases.get(text, text)

@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import duckdb
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "metastore.duckdb"
+SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+
+
+class Metastore:
+    """Small DuckDB-backed repository for metadata, run history, and check results."""
+
+    def __init__(self, db_path: str | Path = DEFAULT_DB_PATH) -> None:
+        self.db_path = Path(db_path)
+        self._connection: duckdb.DuckDBPyConnection | None = None
+
+    def connect(self) -> duckdb.DuckDBPyConnection:
+        """Return a lazily opened DuckDB connection."""
+        if self._connection is None:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self._connection = duckdb.connect(str(self.db_path))
+        return self._connection
+
+    def close(self) -> None:
+        """Close the cached DuckDB connection if one is open."""
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
+
+    def bootstrap(self) -> None:
+        """Create the metastore tables if they do not already exist."""
+        schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        self.connect().execute(schema_sql)
+
+    def start_run(
+        self,
+        dataset_id: str,
+        business_date: date,
+        status: str = "running",
+        started_at: datetime | None = None,
+    ) -> str:
+        """Insert a run row and return the generated run identifier."""
+        run_id = f"{dataset_id}-{business_date:%Y%m%d}-{uuid4().hex[:8]}"
+        started_timestamp = started_at or _utc_now()
+
+        self.connect().execute(
+            """
+            INSERT INTO runs (
+                run_id,
+                dataset_id,
+                business_date,
+                status,
+                started_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            [run_id, dataset_id, business_date, status, started_timestamp],
+        )
+        return run_id
+
+    def finish_run(
+        self,
+        run_id: str,
+        status: str,
+        finished_at: datetime | None = None,
+        row_count: int | None = None,
+        schema_hash: str | None = None,
+        pass_rate: float | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Mark a run as finished and persist its summary fields."""
+        finished_timestamp = finished_at or _utc_now()
+
+        self.connect().execute(
+            """
+            UPDATE runs
+            SET status = ?,
+                finished_at = ?,
+                row_count = ?,
+                schema_hash = ?,
+                pass_rate = ?,
+                error_message = ?
+            WHERE run_id = ?
+            """,
+            [
+                status,
+                finished_timestamp,
+                row_count,
+                schema_hash,
+                pass_rate,
+                error_message,
+                run_id,
+            ],
+        )
+
+    def upsert_dataset(self, dataset: Mapping[str, Any]) -> None:
+        """Insert or update a dataset metadata record."""
+        now = _utc_now()
+        search_document = _build_search_document(dataset)
+
+        self.connect().execute(
+            """
+            INSERT INTO datasets (
+                dataset_id,
+                dataset_name,
+                domain,
+                tier,
+                sensitivity,
+                owner_team,
+                business_owner,
+                data_steward,
+                sla_freshness_hours,
+                description,
+                source_path,
+                current_schema_hash,
+                certification,
+                glossary_coverage,
+                search_document,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (dataset_id) DO UPDATE SET
+                dataset_name = EXCLUDED.dataset_name,
+                domain = EXCLUDED.domain,
+                tier = EXCLUDED.tier,
+                sensitivity = EXCLUDED.sensitivity,
+                owner_team = EXCLUDED.owner_team,
+                business_owner = EXCLUDED.business_owner,
+                data_steward = EXCLUDED.data_steward,
+                sla_freshness_hours = EXCLUDED.sla_freshness_hours,
+                description = EXCLUDED.description,
+                source_path = EXCLUDED.source_path,
+                current_schema_hash = EXCLUDED.current_schema_hash,
+                certification = EXCLUDED.certification,
+                glossary_coverage = EXCLUDED.glossary_coverage,
+                search_document = EXCLUDED.search_document,
+                updated_at = EXCLUDED.updated_at
+            """,
+            [
+                dataset["dataset_id"],
+                dataset["dataset_name"],
+                dataset["domain"],
+                dataset["tier"],
+                dataset["sensitivity"],
+                dataset["owner_team"],
+                dataset["business_owner"],
+                dataset["data_steward"],
+                dataset["sla_freshness_hours"],
+                dataset.get("description"),
+                dataset.get("source_path"),
+                dataset.get("current_schema_hash"),
+                dataset.get("certification", "uncertified"),
+                dataset.get("glossary_coverage", 0.0),
+                search_document,
+                now,
+                now,
+            ],
+        )
+
+    def record_check(
+        self,
+        run_id: str,
+        dataset_id: str,
+        check_result: Mapping[str, Any],
+    ) -> None:
+        """Persist one rule evaluation result for a run."""
+        checked_at = check_result.get("checked_at", _utc_now())
+
+        self.connect().execute(
+            """
+            INSERT INTO checks (
+                run_id,
+                dataset_id,
+                rule_id,
+                rule_name,
+                rule_type,
+                severity,
+                column_ref,
+                passed,
+                records_checked,
+                records_failed,
+                failure_rate,
+                threshold_value,
+                details,
+                checked_at,
+                business_date
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (run_id, rule_id) DO UPDATE SET
+                dataset_id = EXCLUDED.dataset_id,
+                rule_name = EXCLUDED.rule_name,
+                rule_type = EXCLUDED.rule_type,
+                severity = EXCLUDED.severity,
+                column_ref = EXCLUDED.column_ref,
+                passed = EXCLUDED.passed,
+                records_checked = EXCLUDED.records_checked,
+                records_failed = EXCLUDED.records_failed,
+                failure_rate = EXCLUDED.failure_rate,
+                threshold_value = EXCLUDED.threshold_value,
+                details = EXCLUDED.details,
+                checked_at = EXCLUDED.checked_at,
+                business_date = EXCLUDED.business_date
+            """,
+            [
+                run_id,
+                dataset_id,
+                check_result["rule_id"],
+                check_result.get("rule_name"),
+                check_result["rule_type"],
+                check_result["severity"],
+                check_result.get("column_ref"),
+                check_result["passed"],
+                check_result["records_checked"],
+                check_result["records_failed"],
+                check_result.get("failure_rate"),
+                check_result.get("threshold"),
+                check_result.get("details"),
+                checked_at,
+                check_result["business_date"],
+            ],
+        )
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _build_search_document(dataset: Mapping[str, Any]) -> str:
+    searchable_fields = (
+        dataset["dataset_id"],
+        dataset["dataset_name"],
+        dataset["domain"],
+        dataset["owner_team"],
+        dataset["business_owner"],
+        dataset["data_steward"],
+        dataset.get("description", ""),
+    )
+    return " ".join(str(value).strip() for value in searchable_fields if value)

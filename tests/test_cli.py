@@ -23,9 +23,18 @@ class FakeStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self.close_calls = 0
+        self.bootstrap_calls = 0
+        self.incidents: list[dict[str, object]] = []
 
     def close(self) -> None:
         self.close_calls += 1
+
+    def bootstrap(self) -> None:
+        self.bootstrap_calls += 1
+
+    def list_incidents(self, status: str | None = None) -> list[dict[str, object]]:
+        del status
+        return self.incidents
 
 
 def test_iter_business_dates_is_inclusive() -> None:
@@ -156,3 +165,71 @@ def test_backfill_reuses_one_spark_session(monkeypatch: Any, tmp_path: Path) -> 
     assert created_stores[0].close_calls == 1
     assert fake_spark.stop_calls == 1
     assert "Backfill complete for 2025-01-01 to 2025-01-03 (3 day(s), 6 dataset run(s))." in result.stdout
+
+
+def test_seed_command_uses_shared_seeder(monkeypatch: Any, tmp_path: Path) -> None:
+    calls: list[Path] = []
+
+    def fake_seed_metastore(db_path: Path) -> Any:
+        calls.append(db_path)
+        return type(
+            "SeedSummary",
+            (),
+            {
+                "db_path": db_path,
+                "dataset_count": 3,
+                "glossary_count": 19,
+                "team_count": 3,
+                "lineage_count": 6,
+            },
+        )()
+
+    monkeypatch.setattr(cli, "seed_metastore", fake_seed_metastore)
+    monkeypatch.setattr(
+        cli,
+        "render_seed_summary",
+        lambda summary: [
+            f"Seeded {summary.dataset_count} datasets into {summary.db_path}",
+            f"Seeded {summary.glossary_count} glossary terms",
+        ],
+    )
+
+    result = runner.invoke(
+        cli.app,
+        ["seed", "--db-path", str(tmp_path / "metastore.duckdb")],
+    )
+
+    assert result.exit_code == 0
+    assert calls == [tmp_path / "metastore.duckdb"]
+    assert "Seeded 3 datasets" in result.stdout
+
+
+def test_status_command_prints_open_incidents(monkeypatch: Any, tmp_path: Path) -> None:
+    created_stores: list[FakeStore] = []
+
+    def fake_metastore(db_path: Path) -> FakeStore:
+        store = FakeStore(db_path)
+        store.incidents = [
+            {
+                "incident_id": "inc-001",
+                "dataset_id": "claims",
+                "rule_id": "system.schema_drift",
+                "severity": "warning",
+                "status": "open",
+            }
+        ]
+        created_stores.append(store)
+        return store
+
+    monkeypatch.setattr(cli, "Metastore", fake_metastore)
+
+    result = runner.invoke(
+        cli.app,
+        ["status", "--db-path", str(tmp_path / "metastore.duckdb")],
+    )
+
+    assert result.exit_code == 0
+    assert created_stores[0].bootstrap_calls == 1
+    assert created_stores[0].close_calls == 1
+    assert "Open incidents: 1" in result.stdout
+    assert "inc-001" in result.stdout

@@ -8,6 +8,7 @@ from pathlib import Path
 import typer
 from pyspark.sql import SparkSession
 
+from src.metastore import render_seed_summary, seed_metastore
 from src.metastore.store import DEFAULT_DB_PATH, Metastore
 from src.pipeline import run_pipeline
 
@@ -53,6 +54,56 @@ def pipeline_runtime(db_path: Path) -> Iterator[tuple[SparkSession, Metastore]]:
     finally:
         store.close()
         spark.stop()
+
+
+@contextmanager
+def open_metastore(db_path: Path) -> Iterator[Metastore]:
+    """Provide a metastore handle for non-Spark CLI commands."""
+    store = Metastore(db_path)
+    try:
+        yield store
+    finally:
+        store.close()
+
+
+@app.command()
+def seed(
+    db_path: Path = typer.Option(
+        DEFAULT_DB_PATH,
+        "--db-path",
+        help="DuckDB file to create or update.",
+    ),
+) -> None:
+    """Seed dataset metadata, glossary, owners, and lineage into the metastore."""
+    summary = seed_metastore(db_path)
+    for line in render_seed_summary(summary):
+        typer.echo(line)
+
+
+@app.command()
+def status(
+    db_path: Path = typer.Option(
+        DEFAULT_DB_PATH,
+        "--db-path",
+        help="DuckDB file to inspect.",
+    ),
+) -> None:
+    """Print the currently open incidents."""
+    with open_metastore(db_path) as store:
+        store.bootstrap()
+        incidents = store.list_incidents(status="open")
+
+    if not incidents:
+        typer.echo("No open incidents.")
+        return
+
+    typer.echo(f"Open incidents: {len(incidents)}")
+    for incident in incidents:
+        typer.echo(
+            f"- {incident['incident_id']}: dataset={incident['dataset_id']}, "
+            f"rule={incident['rule_id']}, severity={incident['severity']}, "
+            f"status={incident['status']}"
+        )
 
 
 @app.command()

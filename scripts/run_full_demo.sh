@@ -18,7 +18,7 @@ mkdir -p "$(dirname "$DB_PATH")"
 rm -f "$DB_PATH" "$DB_PATH.wal"
 
 echo "Seeding metastore into $DB_PATH"
-"$PYTHON_BIN" "$PROJECT_ROOT/scripts/seed_metastore.py" --db-path "$DB_PATH"
+"$PYTHON_BIN" -m src.cli seed --db-path "$DB_PATH"
 
 echo
 echo "Running backfill from $FROM_DATE to $TO_DATE"

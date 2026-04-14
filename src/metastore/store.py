@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -226,6 +227,53 @@ class Metastore:
                 check_result["business_date"],
             ],
         )
+
+    def record_quarantine(
+        self,
+        run_id: str,
+        dataset_id: str,
+        rule_id: str,
+        business_date: date,
+        row_payloads: list[Mapping[str, Any]],
+    ) -> None:
+        """Persist up to 100 quarantined row payloads for a failed rule."""
+        captured_at = _utc_now()
+        payloads = row_payloads[:100]
+        connection = self.connect()
+        connection.execute(
+            """
+            DELETE FROM quarantine
+            WHERE run_id = ?
+              AND dataset_id = ?
+              AND rule_id = ?
+            """,
+            [run_id, dataset_id, rule_id],
+        )
+
+        for row_payload in payloads:
+            connection.execute(
+                """
+                INSERT INTO quarantine (
+                    quarantine_id,
+                    run_id,
+                    dataset_id,
+                    rule_id,
+                    business_date,
+                    captured_at,
+                    row_payload
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    f"{run_id}-{rule_id}-{uuid4().hex[:8]}",
+                    run_id,
+                    dataset_id,
+                    rule_id,
+                    business_date,
+                    captured_at,
+                    json.dumps(dict(row_payload), default=str, sort_keys=True),
+                ],
+            )
 
     def get_recent_row_counts(
         self,

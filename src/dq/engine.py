@@ -59,6 +59,7 @@ class DQEngine:
         contract: DatasetContract,
         business_date: date,
         related_datasets: dict[str, DataFrame] | None = None,
+        run_id: str | None = None,
     ) -> list[DQResult]:
         """Evaluate every rule declared in the contract for one business date."""
         context = related_datasets or {}
@@ -68,7 +69,17 @@ class DQEngine:
             handler = self._handlers.get(rule.type)
             if handler is None:
                 raise ValueError(f"Unsupported rule type: {rule.type}")
-            results.append(handler(df, contract, rule, business_date, context))
+            result = handler(df, contract, rule, business_date, context)
+            results.append(result)
+            self._capture_quarantine_rows(
+                df=df,
+                contract=contract,
+                rule=rule,
+                result=result,
+                business_date=business_date,
+                related_datasets=context,
+                run_id=run_id,
+            )
 
         return results
 
@@ -544,6 +555,130 @@ class DQEngine:
             checked_at=_utc_now(),
             business_date=business_date,
         )
+
+    def _capture_quarantine_rows(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        result: DQResult,
+        business_date: date,
+        related_datasets: dict[str, DataFrame],
+        run_id: str | None,
+    ) -> None:
+        if (
+            not rule.quarantine
+            or result.passed
+            or self.store is None
+            or run_id is None
+            or result.records_failed == 0
+        ):
+            return
+
+        sample_df = self._build_quarantine_frame(df, rule, related_datasets)
+        if sample_df is None:
+            return
+
+        row_payloads = [row.asDict(recursive=True) for row in sample_df.limit(100).collect()]
+        if not row_payloads:
+            return
+
+        self.store.record_quarantine(
+            run_id=run_id,
+            dataset_id=contract.dataset.id,
+            rule_id=rule.id,
+            business_date=business_date,
+            row_payloads=row_payloads,
+        )
+
+    def _build_quarantine_frame(
+        self,
+        df: DataFrame,
+        rule: RuleContract,
+        related_datasets: dict[str, DataFrame],
+    ) -> DataFrame | None:
+        if rule.type == "completeness":
+            column_name = rule.column
+            if column_name is None or column_name not in df.columns:
+                return None
+            return df.where(self._missing_value_expression(df, column_name))
+
+        if rule.type == "uniqueness":
+            column_name = rule.column
+            if column_name is None or column_name not in df.columns:
+                return None
+            duplicate_keys = (
+                df.where(F.col(column_name).isNotNull())
+                .groupBy(column_name)
+                .count()
+                .where(F.col("count") > 1)
+                .select(column_name)
+            )
+            return df.where(F.col(column_name).isNotNull()).join(duplicate_keys, column_name, "inner")
+
+        if rule.type == "range":
+            column_name = rule.column
+            if column_name is None or column_name not in df.columns:
+                return None
+            applicable_rows = df.where(~self._missing_value_expression(df, column_name))
+            failure_condition: Any = F.lit(False)
+            if rule.min_value is not None:
+                failure_condition = failure_condition | (F.col(column_name) < F.lit(rule.min_value))
+            if rule.max_value is not None:
+                failure_condition = failure_condition | (F.col(column_name) > F.lit(rule.max_value))
+            return applicable_rows.where(failure_condition)
+
+        if rule.type == "enum":
+            column_name = rule.column
+            if column_name is None or column_name not in df.columns:
+                return None
+            allowed_values = rule.allowed_values or []
+            return df.where(~self._missing_value_expression(df, column_name)).where(
+                ~F.col(column_name).isin(allowed_values)
+            )
+
+        if rule.type == "regex":
+            column_name = rule.column
+            if column_name is None or column_name not in df.columns:
+                return None
+            pattern = rule.pattern or ""
+            return df.where(~self._missing_value_expression(df, column_name)).where(
+                ~F.col(column_name).cast("string").rlike(pattern)
+            )
+
+        if rule.type == "date_consistency":
+            start_column = rule.start_column
+            end_column = rule.end_column
+            if (
+                start_column is None
+                or end_column is None
+                or start_column not in df.columns
+                or end_column not in df.columns
+            ):
+                return None
+            return df.where(F.col(start_column).isNotNull() & F.col(end_column).isNotNull()).where(
+                F.col(end_column) <= F.col(start_column)
+            )
+
+        if rule.type == "referential_integrity":
+            column_name = rule.column
+            reference = rule.references
+            if column_name is None or reference is None or column_name not in df.columns:
+                return None
+            reference_df = related_datasets.get(reference.dataset)
+            if reference_df is None or reference.column not in reference_df.columns:
+                return None
+            source_rows = df.where(~self._missing_value_expression(df, column_name)).alias("source")
+            reference_keys = (
+                reference_df.where(~self._missing_value_expression(reference_df, reference.column))
+                .select(F.col(reference.column).alias(reference.column))
+                .distinct()
+                .alias("reference")
+            )
+            join_condition = F.col(f"source.{column_name}") == F.col(f"reference.{reference.column}")
+            return source_rows.join(reference_keys, join_condition, "left_anti")
+
+        return None
 
     def _build_schema_details(
         self,

@@ -59,7 +59,8 @@ def load_all_contracts(contracts_dir: str | Path = DEFAULT_CONTRACTS_DIR) -> lis
 
 
 def _format_validation_error(path: Path, exc: ValidationError) -> str:
-    first_error = exc.errors()[0]
-    location = ".".join(str(part) for part in first_error["loc"])
-    message = first_error["msg"]
-    return f"contract validation failed for {path} at '{location}': {message}"
+    details = "; ".join(
+        f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+        for error in exc.errors()
+    )
+    return f"contract validation failed for {path}: {details}"

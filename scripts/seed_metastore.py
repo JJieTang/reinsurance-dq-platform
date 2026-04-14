@@ -7,9 +7,16 @@ from typing import Any
 
 import typer
 import yaml
+from pydantic import ValidationError
 
 from src.contracts import DatasetContract, load_all_contracts
 from src.metastore import Metastore
+from src.metastore.seed_models import (
+    GlossaryConfig,
+    GlossaryTermConfig,
+    LineageConfig,
+    OwnersConfig,
+)
 
 app = typer.Typer(add_completion=False)
 
@@ -29,6 +36,18 @@ def read_yaml_mapping(path: Path) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError(f"expected a top-level mapping in {path}")
     return payload
+
+
+def load_glossary_config(path: Path) -> GlossaryConfig:
+    return _validate_yaml_model(path, GlossaryConfig)
+
+
+def load_owners_config(path: Path) -> OwnersConfig:
+    return _validate_yaml_model(path, OwnersConfig)
+
+
+def load_lineage_config(path: Path) -> LineageConfig:
+    return _validate_yaml_model(path, LineageConfig)
 
 
 def dataset_record_from_contract(contract: DatasetContract) -> dict[str, Any]:
@@ -92,11 +111,10 @@ def seed_columns(store: Metastore, contract: DatasetContract) -> None:
 
 def seed_glossary_terms(store: Metastore, glossary_path: Path) -> None:
     now = utc_now()
-    payload = read_yaml_mapping(glossary_path)
-    terms = payload.get("terms", [])
+    glossary = load_glossary_config(glossary_path)
     connection = store.connect()
 
-    for term in terms:
+    for term in glossary.terms:
         connection.execute(
             """
             INSERT INTO glossary_terms (
@@ -119,12 +137,12 @@ def seed_glossary_terms(store: Metastore, glossary_path: Path) -> None:
                 updated_at = EXCLUDED.updated_at
             """,
             [
-                term["id"],
-                term["name"],
-                term["domain"],
-                term["definition"],
-                term["owner"],
-                json.dumps(term.get("used_in", [])),
+                term.id,
+                term.name,
+                term.domain,
+                term.definition,
+                term.owner,
+                json.dumps([usage.model_dump() for usage in term.used_in]),
                 now,
                 now,
             ],
@@ -133,11 +151,10 @@ def seed_glossary_terms(store: Metastore, glossary_path: Path) -> None:
 
 def seed_teams(store: Metastore, owners_path: Path) -> None:
     now = utc_now()
-    payload = read_yaml_mapping(owners_path)
-    teams = payload.get("teams", [])
+    owners = load_owners_config(owners_path)
     connection = store.connect()
 
-    for team in teams:
+    for team in owners.teams:
         connection.execute(
             """
             INSERT INTO teams (
@@ -160,12 +177,12 @@ def seed_teams(store: Metastore, owners_path: Path) -> None:
                 updated_at = EXCLUDED.updated_at
             """,
             [
-                team["id"],
-                team["name"],
-                team["manager"],
-                team.get("slack_channel"),
-                team.get("pager_rotation"),
-                json.dumps(team.get("responsibilities", [])),
+                team.id,
+                team.name,
+                team.manager,
+                team.slack_channel,
+                team.pager_rotation,
+                json.dumps(team.responsibilities),
                 now,
                 now,
             ],
@@ -174,15 +191,18 @@ def seed_teams(store: Metastore, owners_path: Path) -> None:
 
 def seed_lineage(store: Metastore, lineage_path: Path) -> None:
     now = utc_now()
-    payload = read_yaml_mapping(lineage_path)
-    nodes = {node["id"]: node for node in payload.get("nodes", [])}
-    edges = payload.get("edges", [])
+    lineage = load_lineage_config(lineage_path)
+    nodes = {node.id: node for node in lineage.nodes}
     connection = store.connect()
 
-    for edge in edges:
-        from_node = nodes[edge["from"]]
-        to_node = nodes[edge["to"]]
-        edge_id = f"{edge['from']}->{edge['to']}"
+    for edge in lineage.edges:
+        if edge.from_ not in nodes or edge.to not in nodes:
+            raise ValueError(
+                f"lineage edge references unknown nodes: {edge.from_} -> {edge.to}"
+            )
+        from_node = nodes[edge.from_]
+        to_node = nodes[edge.to]
+        edge_id = f"{edge.from_}->{edge.to}"
         connection.execute(
             """
             INSERT INTO lineage_edges (
@@ -210,18 +230,37 @@ def seed_lineage(store: Metastore, lineage_path: Path) -> None:
             """,
             [
                 edge_id,
-                edge["from"],
-                from_node["label"],
-                from_node["layer"],
-                from_node.get("dataset"),
-                edge["to"],
-                to_node["label"],
-                to_node["layer"],
-                to_node.get("dataset"),
-                edge.get("transformation"),
+                edge.from_,
+                from_node.label,
+                from_node.layer,
+                from_node.dataset,
+                edge.to,
+                to_node.label,
+                to_node.layer,
+                to_node.dataset,
+                edge.transformation,
                 now,
             ],
         )
+
+
+def validate_contract_glossary_terms(
+    contracts: list[DatasetContract],
+    glossary_terms: list[GlossaryTermConfig],
+) -> None:
+    valid_term_ids = {term.id for term in glossary_terms}
+    missing_refs: list[str] = []
+
+    for contract in contracts:
+        for column in contract.schema_contract:
+            if column.glossary_term and column.glossary_term not in valid_term_ids:
+                missing_refs.append(
+                    f"{contract.dataset.id}.{column.name} -> {column.glossary_term}"
+                )
+
+    if missing_refs:
+        missing_text = ", ".join(missing_refs)
+        raise ValueError(f"unknown glossary term references in contracts: {missing_text}")
 
 
 def print_summary(store: Metastore) -> None:
@@ -237,6 +276,18 @@ def print_summary(store: Metastore) -> None:
     typer.echo(f"Seeded {lineage_count} lineage edges")
 
 
+def _validate_yaml_model(path: Path, model_type: type[Any]) -> Any:
+    payload = read_yaml_mapping(path)
+    try:
+        return model_type.model_validate(payload)
+    except ValidationError as exc:
+        details = "; ".join(
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+            for error in exc.errors()
+        )
+        raise ValueError(f"invalid config in {path}: {details}") from exc
+
+
 @app.command()
 def main(
     db_path: Path = typer.Option(
@@ -247,9 +298,11 @@ def main(
 ) -> None:
     store = Metastore(db_path)
     contracts = load_all_contracts()
+    glossary = load_glossary_config(GLOSSARY_PATH)
     transaction_started = False
 
     try:
+        validate_contract_glossary_terms(contracts, glossary.terms)
         store.bootstrap()
         connection = store.connect()
         connection.execute("BEGIN")

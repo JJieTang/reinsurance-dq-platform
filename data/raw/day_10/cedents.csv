@@ -1,0 +1,101 @@
+cedent_id,cedent_name,country,rating,onboarded_date,regulatory_tier
+CED001,Carroll Inc,FR,A,2020-04-13,bronze
+CED002,Hodges-Kennedy,BE,A,2021-04-04,silver
+CED003,Davis Inc,DE,BB,2025-04-13,silver
+CED004,Reynolds-Farmer,CH,BBB,2018-04-20,silver
+CED005,Adams-Pham,CH,AAA,2022-11-30,bronze
+CED006,Valenzuela Inc,DE,AA,2018-06-16,gold
+CED007,"Weaver, Crosby and James",GB,BBB,2019-12-24,gold
+CED008,Swanson-Rose,NL,A,2024-04-07,silver
+CED009,Tran-Reed,ES,BBB,2023-08-03,bronze
+CED010,Farley-House,DE,A,2021-07-18,silver
+CED011,"Nielsen, Garcia and Soto",BE,BB,2023-12-15,bronze
+CED012,Martinez-Cook,IT,BBB,2023-12-08,gold
+CED013,"Mason, Coffey and Romero",BE,AAA,2025-05-31,bronze
+CED014,Turner PLC,NL,B,2025-11-29,gold
+CED015,Mathis-Wagner,AT,BBB,2022-11-24,bronze
+CED016,Castillo Ltd,ES,A,2024-07-13,gold
+CED017,Ortega-Richardson,NL,BB,2025-03-14,gold
+CED018,"Rojas, Miller and Beck",GB,A,2019-02-16,gold
+CED019,Meyer Group,DE,BB,2021-03-09,silver
+CED020,"Johnson, Williams and Warner",SE,A,2025-12-26,bronze
+CED021,"Lane, Holland and Jackson",CH,A,2020-01-23,gold
+CED022,Townsend PLC,SE,BB,2025-06-29,silver
+CED023,"Hall, Palmer and Farley",BE,AA,2022-10-23,silver
+CED024,Browning-Hopkins,SE,A,2023-01-20,gold
+CED025,"Smith, Bowers and Hoover",FR,BB,2025-03-24,silver
+CED026,"Hunt, Anderson and Waters",FR,B,2019-11-23,silver
+CED027,Castillo LLC,AT,A,2022-10-01,gold
+CED028,Everett Group,ES,A,2022-01-30,bronze
+CED029,Perry-Smith,ES,AAA,2022-07-07,gold
+CED030,"Rivera, Greene and Ballard",ES,A,2023-04-06,bronze
+CED031,"Silva, Callahan and Lindsey",NL,A,2024-07-12,gold
+CED032,Johnson-Acevedo,CH,B,2018-11-01,bronze
+CED033,Chavez LLC,SE,BB,2020-03-28,silver
+CED034,Salinas and Sons,AT,BB,2020-12-24,bronze
+CED035,Jackson LLC,IT,AA,2022-06-01,bronze
+CED036,Douglas Ltd,DE,BBB,2023-11-10,silver
+CED037,Park-Crawford,CH,B,2019-03-06,silver
+CED038,Hughes-Fisher,ES,B,2019-10-04,bronze
+CED039,King Ltd,CH,BB,2022-04-12,bronze
+CED040,Sheppard Group,ES,AA,2024-09-07,silver
+CED041,Perez Group,SE,BB,2019-06-07,bronze
+CED042,"Choi, Griffin and Hunter",CH,A,2021-08-17,gold
+CED043,Rowland Ltd,ES,BB,2024-07-14,bronze
+CED044,"Hayes, Warren and Johnson",NL,AAA,2023-07-28,gold
+CED045,Keller-Simmons,SE,BBB,2024-01-23,gold
+CED046,Faulkner Inc,ES,BBB,2020-09-06,silver
+CED047,Collins LLC,SE,AAA,2024-02-10,gold
+CED048,Cunningham-Anderson,AT,BBB,2022-09-04,silver
+CED049,Garza and Sons,BE,A,2025-10-27,gold
+CED050,"Murray, Carey and Kane",CH,A,2024-05-24,gold
+CED051,"Hicks, Gray and Reed",NL,A,2019-11-23,silver
+CED052,"Mosley, Vargas and Vasquez",CH,A,2025-08-19,bronze
+CED053,Phillips-Porter,FR,BBB,2020-10-31,silver
+CED054,Yoder-Smith,FR,A,2019-11-09,silver
+CED055,Shepherd-Elliott,SE,A,2019-05-05,bronze
+CED056,Lewis-Craig,DE,B,2024-11-05,silver
+CED057,"Cooper, Khan and Mcdaniel",GB,B,2022-01-29,bronze
+CED058,"Young, Swanson and Miller",AT,BBB,2019-08-12,gold
+CED059,"Lewis, Malone and Greene",FR,AA,2024-11-15,gold
+CED060,Morgan-Wilson,IT,BB,2020-02-16,bronze
+CED061,"Chan, Espinoza and Burns",NL,BBB,2022-10-29,gold
+CED062,Flores Group,IT,BBB,2018-11-09,silver
+CED063,Poole LLC,FR,AA,2019-03-08,silver
+CED064,"Casey, Gray and Duncan",NL,BB,2020-01-14,silver
+CED065,Farley LLC,IT,AA,2025-04-06,bronze
+CED066,"Ferguson, Wilson and Mosley",DE,AA,2019-02-16,gold
+CED067,Carey Inc,DE,BBB,2023-02-03,gold
+CED068,Davis Inc,DE,AA,2024-10-03,gold
+CED069,Lopez PLC,ES,BBB,2021-07-31,silver
+CED070,Hayes Ltd,GB,AA,2020-03-04,gold
+CED071,"Kirk, Graham and Oconnell",NL,A,2024-08-08,bronze
+CED072,"Blankenship, Carter and King",IT,AA,2022-01-08,gold
+CED073,Clark LLC,ES,BBB,2018-08-05,gold
+CED074,Buchanan LLC,GB,BBB,2023-12-23,bronze
+CED075,Cole-Edwards,NL,AA,2018-10-11,bronze
+CED076,Booker-Booker,NL,B,2019-02-26,bronze
+CED077,Glover PLC,GB,AA,2025-01-30,bronze
+CED078,Stanley-Green,NL,BBB,2022-07-12,gold
+CED079,Gonzalez-Ward,NL,BBB,2024-09-15,gold
+CED080,Lucero Group,BE,B,2018-12-28,silver
+CED081,"Schneider, Shepard and Myers",CH,AA,2020-09-08,silver
+CED082,Lopez-Sparks,NL,AAA,2022-10-27,bronze
+CED083,Sanchez-Garcia,IT,BB,2023-01-27,gold
+CED084,"Davis, Robinson and Stokes",ES,BB,2021-06-06,gold
+CED085,Arnold-Jones,FR,AA,2018-11-15,silver
+CED086,"Smith, Christensen and Howard",CH,A,2021-12-15,bronze
+CED087,Garcia LLC,AT,A,2018-11-20,silver
+CED088,"Thompson, Parsons and Mercer",DE,AA,2024-09-20,silver
+CED089,Torres-Fletcher,FR,AAA,2024-10-27,bronze
+CED090,"Carter, English and Thomas",NL,A,2025-06-01,bronze
+CED091,Chan PLC,DE,AA,2024-07-31,gold
+CED092,"Pittman, Francis and Norris",DE,BB,2019-09-05,gold
+CED093,Medina-Williams,CH,AA,2025-01-14,silver
+CED094,King Inc,IT,BBB,2023-08-18,bronze
+CED095,Stokes-Dunn,IT,AAA,2022-07-11,gold
+CED096,"Chavez, Foster and Morgan",FR,AA,2020-04-21,silver
+CED097,Mcguire Group,ES,A,2025-12-07,silver
+CED098,Brown LLC,ES,A,2022-10-30,bronze
+CED099,"Martinez, Green and Calderon",BE,BBB,2021-05-26,silver
+CED100,Jackson-Davis,DE,B,2022-02-02,bronze

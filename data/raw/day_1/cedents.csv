@@ -3,7 +3,7 @@ CED001,Carroll Inc,FR,A,2020-04-13
 CED002,Hodges-Kennedy,BE,A,2021-04-04
 CED003,Davis Inc,DE,BB,2025-04-13
 CED004,Reynolds-Farmer,CH,BBB,2018-04-20
-CED005,Adams-Pham,CH,AAA,2022-11-30
+CED005,Adams-Pham,??,AAA,2022-11-30
 CED006,Valenzuela Inc,DE,AA,2018-06-16
 CED007,"Weaver, Crosby and James",GB,BBB,2019-12-24
 CED008,Swanson-Rose,NL,A,2024-04-07
@@ -30,7 +30,7 @@ CED028,Everett Group,ES,A,2022-01-30
 CED029,Perry-Smith,ES,AAA,2022-07-07
 CED030,"Rivera, Greene and Ballard",ES,A,2023-04-06
 CED031,"Silva, Callahan and Lindsey",NL,A,2024-07-12
-CED032,Johnson-Acevedo,CH,B,2018-11-01
+CED032,Johnson-Acevedo,ZZZ,B,2018-11-01
 CED033,Chavez LLC,SE,BB,2020-03-28
 CED034,Salinas and Sons,AT,BB,2020-12-24
 CED035,Jackson LLC,IT,AA,2022-06-01
@@ -90,7 +90,7 @@ CED088,"Thompson, Parsons and Mercer",DE,AA,2024-09-20
 CED089,Torres-Fletcher,FR,AAA,2024-10-27
 CED090,"Carter, English and Thomas",NL,A,2025-06-01
 CED091,Chan PLC,DE,AA,2024-07-31
-CED092,"Pittman, Francis and Norris",DE,BB,2019-09-05
+CED092,"Pittman, Francis and Norris",EU1,BB,2019-09-05
 CED093,Medina-Williams,CH,AA,2025-01-14
 CED094,King Inc,IT,BBB,2023-08-18
 CED095,Stokes-Dunn,IT,AAA,2022-07-11

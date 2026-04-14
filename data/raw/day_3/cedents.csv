@@ -1,0 +1,101 @@
+cedent_id,cedent_name,country,rating,onboarded_date
+CED001,Carroll Inc,FR,A,2020-04-13
+CED002,Hodges-Kennedy,BE,A,2021-04-04
+CED003,Davis Inc,DE,BB,2025-04-13
+CED004,Reynolds-Farmer,CH,BBB,2018-04-20
+CED005,Adams-Pham,??,AAA,2022-11-30
+CED006,Valenzuela Inc,DE,AA,2018-06-16
+CED007,"Weaver, Crosby and James",GB,BBB,2019-12-24
+CED008,Swanson-Rose,NL,A,2024-04-07
+CED009,Tran-Reed,ES,BBB,2023-08-03
+CED010,Farley-House,DE,A,2021-07-18
+CED011,"Nielsen, Garcia and Soto",BE,BB,2023-12-15
+CED012,Martinez-Cook,IT,BBB,2023-12-08
+CED013,"Mason, Coffey and Romero",BE,AAA,2025-05-31
+CED014,Turner PLC,NL,B,2025-11-29
+CED015,Mathis-Wagner,AT,BBB,2022-11-24
+CED016,Castillo Ltd,ES,A,2024-07-13
+CED017,Ortega-Richardson,NL,BB,2025-03-14
+CED018,"Rojas, Miller and Beck",GB,A,2019-02-16
+CED019,Meyer Group,DE,BB,2021-03-09
+CED020,"Johnson, Williams and Warner",SE,A,2025-12-26
+CED021,"Lane, Holland and Jackson",CH,A,2020-01-23
+CED022,Townsend PLC,SE,BB,2025-06-29
+CED023,"Hall, Palmer and Farley",BE,AA,2022-10-23
+CED024,Browning-Hopkins,SE,A,2023-01-20
+CED025,"Smith, Bowers and Hoover",FR,BB,2025-03-24
+CED026,"Hunt, Anderson and Waters",FR,B,2019-11-23
+CED027,Castillo LLC,AT,A,2022-10-01
+CED028,Everett Group,ES,A,2022-01-30
+CED029,Perry-Smith,ES,AAA,2022-07-07
+CED030,"Rivera, Greene and Ballard",ES,A,2023-04-06
+CED031,"Silva, Callahan and Lindsey",NL,A,2024-07-12
+CED032,Johnson-Acevedo,ZZZ,B,2018-11-01
+CED033,Chavez LLC,SE,BB,2020-03-28
+CED034,Salinas and Sons,AT,BB,2020-12-24
+CED035,Jackson LLC,IT,AA,2022-06-01
+CED036,Douglas Ltd,DE,BBB,2023-11-10
+CED037,Park-Crawford,CH,B,2019-03-06
+CED038,Hughes-Fisher,ES,B,2019-10-04
+CED039,King Ltd,CH,BB,2022-04-12
+CED040,Sheppard Group,ES,AA,2024-09-07
+CED041,Perez Group,SE,BB,2019-06-07
+CED042,"Choi, Griffin and Hunter",CH,A,2021-08-17
+CED043,Rowland Ltd,ES,BB,2024-07-14
+CED044,"Hayes, Warren and Johnson",NL,AAA,2023-07-28
+CED045,Keller-Simmons,SE,BBB,2024-01-23
+CED046,Faulkner Inc,ES,BBB,2020-09-06
+CED047,Collins LLC,SE,AAA,2024-02-10
+CED048,Cunningham-Anderson,AT,BBB,2022-09-04
+CED049,Garza and Sons,BE,A,2025-10-27
+CED050,"Murray, Carey and Kane",CH,A,2024-05-24
+CED051,"Hicks, Gray and Reed",NL,A,2019-11-23
+CED052,"Mosley, Vargas and Vasquez",CH,A,2025-08-19
+CED053,Phillips-Porter,FR,BBB,2020-10-31
+CED054,Yoder-Smith,FR,A,2019-11-09
+CED055,Shepherd-Elliott,SE,A,2019-05-05
+CED056,Lewis-Craig,DE,B,2024-11-05
+CED057,"Cooper, Khan and Mcdaniel",GB,B,2022-01-29
+CED058,"Young, Swanson and Miller",AT,BBB,2019-08-12
+CED059,"Lewis, Malone and Greene",FR,AA,2024-11-15
+CED060,Morgan-Wilson,IT,BB,2020-02-16
+CED061,"Chan, Espinoza and Burns",NL,BBB,2022-10-29
+CED062,Flores Group,IT,BBB,2018-11-09
+CED063,Poole LLC,FR,AA,2019-03-08
+CED064,"Casey, Gray and Duncan",NL,BB,2020-01-14
+CED065,Farley LLC,IT,AA,2025-04-06
+CED066,"Ferguson, Wilson and Mosley",DE,AA,2019-02-16
+CED067,Carey Inc,DE,BBB,2023-02-03
+CED068,Davis Inc,DE,AA,2024-10-03
+CED069,Lopez PLC,ES,BBB,2021-07-31
+CED070,Hayes Ltd,GB,AA,2020-03-04
+CED071,"Kirk, Graham and Oconnell",NL,A,2024-08-08
+CED072,"Blankenship, Carter and King",IT,AA,2022-01-08
+CED073,Clark LLC,ES,BBB,2018-08-05
+CED074,Buchanan LLC,GB,BBB,2023-12-23
+CED075,Cole-Edwards,NL,AA,2018-10-11
+CED076,Booker-Booker,NL,B,2019-02-26
+CED077,Glover PLC,GB,AA,2025-01-30
+CED078,Stanley-Green,NL,BBB,2022-07-12
+CED079,Gonzalez-Ward,NL,BBB,2024-09-15
+CED080,Lucero Group,BE,B,2018-12-28
+CED081,"Schneider, Shepard and Myers",CH,AA,2020-09-08
+CED082,Lopez-Sparks,NL,AAA,2022-10-27
+CED083,Sanchez-Garcia,IT,BB,2023-01-27
+CED084,"Davis, Robinson and Stokes",ES,BB,2021-06-06
+CED085,Arnold-Jones,FR,AA,2018-11-15
+CED086,"Smith, Christensen and Howard",CH,A,2021-12-15
+CED087,Garcia LLC,AT,A,2018-11-20
+CED088,"Thompson, Parsons and Mercer",DE,AA,2024-09-20
+CED089,Torres-Fletcher,FR,AAA,2024-10-27
+CED090,"Carter, English and Thomas",NL,A,2025-06-01
+CED091,Chan PLC,DE,AA,2024-07-31
+CED092,"Pittman, Francis and Norris",EU1,BB,2019-09-05
+CED093,Medina-Williams,CH,AA,2025-01-14
+CED094,King Inc,IT,BBB,2023-08-18
+CED095,Stokes-Dunn,IT,AAA,2022-07-11
+CED096,"Chavez, Foster and Morgan",FR,AA,2020-04-21
+CED097,Mcguire Group,ES,A,2025-12-07
+CED098,Brown LLC,ES,A,2022-10-30
+CED099,"Martinez, Green and Calderon",BE,BBB,2021-05-26
+CED100,Jackson-Davis,DE,B,2022-02-02

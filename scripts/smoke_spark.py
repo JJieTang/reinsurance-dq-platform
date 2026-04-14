@@ -4,7 +4,12 @@ from pyspark.sql import SparkSession
 
 
 def main() -> None:
-    sample_path = Path("data/raw/day_1/smoke_sample.csv")
+    sample_path = Path("data/raw/day_1/cedents.csv")
+    if not sample_path.exists():
+        raise FileNotFoundError(
+            f"{sample_path} is missing. Run `python scripts/build_day_n.py --day 1` first."
+        )
+
     spark = (
         SparkSession.builder.appName("reinsurance-dq-smoke")
         .master("local[*]")

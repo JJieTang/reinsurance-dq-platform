@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +19,14 @@ SEV_SOURCE_PATH = SOURCE_DATA_DIR / "freMTPL2sev.csv"
 CEDENT_COUNT = 100
 CONTRACT_COUNT = 10_000
 CLAIM_BACKED_CONTRACT_SHARE = 0.35
+BASELINE_DAY = 1
 
 COUNTRY_CODES = ("FR", "DE", "CH", "IT", "ES", "BE", "NL", "AT", "GB", "SE")
 RATINGS = ("AAA", "AA", "A", "BBB", "BB", "B")
 TREATY_TYPES = ("quota_share", "surplus", "excess_of_loss", "stop_loss")
 LINES_OF_BUSINESS = ("motor", "property", "liability", "marine", "agriculture")
 CURRENCIES = ("EUR", "EUR", "EUR", "USD", "GBP", "CHF")
+REGULATORY_TIERS = ("gold", "silver", "bronze")
 
 DAY_STORY = {
     1: "baseline_with_seeded_defects",
@@ -39,6 +42,31 @@ DAY_STORY = {
 }
 
 OUTPUT_DATASETS = ("cedents", "contracts", "claims")
+
+
+@dataclass(frozen=True)
+class DayScenario:
+    loss_ratio_null_rate: float
+    non_iso_country_rate: float
+    contract_date_error_rate: float
+    contract_cedent_orphan_rate: float
+    claim_contract_orphan_rate: float
+    claim_volume_ratio: float
+    add_regulatory_tier: bool
+
+
+DAY_SCENARIOS = {
+    1: DayScenario(0.05, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    2: DayScenario(0.05, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    3: DayScenario(0.05, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    4: DayScenario(0.07, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    5: DayScenario(0.09, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    6: DayScenario(0.09, 0.03, 0.01, 0.01, 0.01, 1.0, True),
+    7: DayScenario(0.09, 0.03, 0.01, 0.01, 0.01, 0.60, True),
+    8: DayScenario(0.03, 0.03, 0.01, 0.01, 0.01, 0.90, True),
+    9: DayScenario(0.01, 0.03, 0.01, 0.01, 0.01, 1.0, True),
+    10: DayScenario(0.00, 0.00, 0.00, 0.00, 0.00, 1.0, True),
+}
 
 
 def validate_day(day: int) -> int:
@@ -193,11 +221,21 @@ def build_policy_contract_map(
         }
     )
 
-    contract_columns = contracts_df[
+    assignment_order = list(range(len(contracts_df)))
+    shuffled_contracts = contracts_df.sample(
+        frac=1.0,
+        random_state=rng.randint(0, 1_000_000),
+    ).reset_index(drop=True)
+    shuffled_contracts = shuffled_contracts[
         ["contract_id", "cedent_id", "premium_eur", "currency", "line_of_business"]
-    ].reset_index(drop=True)
-    policy_map = pd.concat([contract_columns, selected_policies.reset_index(drop=True)], axis=1)
-    return policy_map
+    ].copy()
+    shuffled_contracts["assignment_order"] = assignment_order
+
+    selected_policies = selected_policies.reset_index(drop=True).copy()
+    selected_policies["assignment_order"] = assignment_order
+
+    policy_map = shuffled_contracts.merge(selected_policies, on="assignment_order", how="inner")
+    return policy_map.drop(columns="assignment_order")
 
 
 def build_claims(
@@ -268,6 +306,140 @@ def build_claims(
     return claims_df.sort_values("claim_id").reset_index(drop=True)
 
 
+def build_baseline_frames() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    freq_df, sev_df = load_fremtpl_sources()
+    cedents_df = build_cedents(BASELINE_DAY)
+    contracts_df = build_contracts(BASELINE_DAY, cedents_df)
+    claims_df = build_claims(BASELINE_DAY, contracts_df, freq_df, sev_df)
+    return cedents_df, contracts_df, claims_df
+
+
+def build_index_order(length: int, label: str) -> list[int]:
+    indices = list(range(length))
+    build_rng(BASELINE_DAY, label).shuffle(indices)
+    return indices
+
+
+def select_defect_indices(length: int, label: str, rate: float) -> list[int]:
+    if length == 0 or rate <= 0:
+        return []
+
+    count = min(length, int(round(length * rate)))
+    if count == 0:
+        count = 1
+    return build_index_order(length, label)[:count]
+
+
+def apply_country_defects(cedents_df: pd.DataFrame, rate: float) -> pd.DataFrame:
+    result = cedents_df.copy()
+    invalid_codes = ("ZZZ", "EU1", "??", "12")
+    indices = select_defect_indices(len(result), "country_defects", rate)
+
+    for offset, index in enumerate(indices):
+        result.at[index, "country"] = invalid_codes[offset % len(invalid_codes)]
+    return result
+
+
+def apply_contract_date_defects(contracts_df: pd.DataFrame, rate: float) -> pd.DataFrame:
+    result = contracts_df.copy()
+    indices = select_defect_indices(len(result), "contract_date_defects", rate)
+
+    for index in indices:
+        inception = pd.Timestamp(result.at[index, "inception_date"])
+        backwards_expiry = inception - pd.Timedelta(days=30)
+        result.at[index, "expiry_date"] = backwards_expiry.date().isoformat()
+    return result
+
+
+def apply_contract_orphans(contracts_df: pd.DataFrame, rate: float) -> pd.DataFrame:
+    result = contracts_df.copy()
+    indices = select_defect_indices(len(result), "contract_orphans", rate)
+
+    for offset, index in enumerate(indices):
+        result.at[index, "cedent_id"] = f"CED_ORPHAN_{offset:03d}"
+    return result
+
+
+def propagate_contract_cedents_to_claims(
+    claims_df: pd.DataFrame, contracts_df: pd.DataFrame
+) -> pd.DataFrame:
+    result = claims_df.copy()
+    contract_to_cedent = contracts_df.set_index("contract_id")["cedent_id"]
+    result["cedent_id"] = result["contract_id"].map(contract_to_cedent)
+    return result
+
+
+def apply_claim_volume_scenario(claims_df: pd.DataFrame, volume_ratio: float) -> pd.DataFrame:
+    if volume_ratio >= 1.0:
+        return claims_df.copy().reset_index(drop=True)
+
+    target_rows = max(1, int(round(len(claims_df) * volume_ratio)))
+    keep_indices = build_index_order(len(claims_df), "claim_volume_keep")[:target_rows]
+    return claims_df.iloc[sorted(keep_indices)].reset_index(drop=True)
+
+
+def apply_loss_ratio_nulls(claims_df: pd.DataFrame, rate: float) -> pd.DataFrame:
+    result = claims_df.copy()
+    indices = select_defect_indices(len(result), "loss_ratio_nulls", rate)
+    if indices:
+        result.loc[indices, "loss_ratio"] = pd.NA
+    return result
+
+
+def apply_claim_contract_orphans(claims_df: pd.DataFrame, rate: float) -> pd.DataFrame:
+    result = claims_df.copy()
+    indices = select_defect_indices(len(result), "claim_contract_orphans", rate)
+
+    for offset, index in enumerate(indices):
+        result.at[index, "contract_id"] = f"CTR_ORPHAN_{offset:05d}"
+        result.at[index, "cedent_id"] = f"CED_ORPHAN_CLAIM_{offset:05d}"
+    return result
+
+
+def apply_schema_drift(cedents_df: pd.DataFrame, enabled: bool) -> pd.DataFrame:
+    result = cedents_df.copy()
+    if not enabled:
+        return result
+
+    tiers = [
+        REGULATORY_TIERS[position % len(REGULATORY_TIERS)]
+        for position in build_index_order(len(result), "regulatory_tier_values")
+    ]
+    result["regulatory_tier"] = tiers
+    return result
+
+
+def apply_scenario(day: int) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    scenario = DAY_SCENARIOS[day]
+    cedents_df, contracts_df, claims_df = build_baseline_frames()
+
+    cedents_df = apply_country_defects(cedents_df, scenario.non_iso_country_rate)
+    contracts_df = apply_contract_date_defects(contracts_df, scenario.contract_date_error_rate)
+    contracts_df = apply_contract_orphans(contracts_df, scenario.contract_cedent_orphan_rate)
+    cedents_df = apply_schema_drift(cedents_df, scenario.add_regulatory_tier)
+
+    claims_df = propagate_contract_cedents_to_claims(claims_df, contracts_df)
+    claims_df = apply_claim_volume_scenario(claims_df, scenario.claim_volume_ratio)
+    claims_df = apply_claim_contract_orphans(claims_df, scenario.claim_contract_orphan_rate)
+    claims_df = apply_loss_ratio_nulls(claims_df, scenario.loss_ratio_null_rate)
+    claims_df["claim_id"] = [f"CLM{number:07d}" for number in range(1, len(claims_df) + 1)]
+
+    return cedents_df, contracts_df, claims_df
+
+
+def describe_scenario(day: int, claims_df: pd.DataFrame) -> list[str]:
+    scenario = DAY_SCENARIOS[day]
+    return [
+        f"loss_ratio null rate target: {scenario.loss_ratio_null_rate:.0%}",
+        f"non-ISO country rate target: {scenario.non_iso_country_rate:.0%}",
+        f"contract expiry-before-inception target: {scenario.contract_date_error_rate:.0%}",
+        f"contract cedent orphan target: {scenario.contract_cedent_orphan_rate:.0%}",
+        f"claim contract orphan target: {scenario.claim_contract_orphan_rate:.0%}",
+        f"claims volume ratio target: {scenario.claim_volume_ratio:.0%} ({len(claims_df)} rows)",
+        f"schema drift regulatory_tier: {'on' if scenario.add_regulatory_tier else 'off'}",
+    ]
+
+
 def write_csv(df: pd.DataFrame, path: Path) -> None:
     df.to_csv(path, index=False)
 
@@ -276,16 +448,16 @@ def build_day(day: int) -> None:
     validate_day(day)
     output_dir = output_dir_for_day(day)
     output_dir.mkdir(parents=True, exist_ok=True)
-    cedents_df = build_cedents(day)
-    contracts_df = build_contracts(day, cedents_df)
-    freq_df, sev_df = load_fremtpl_sources()
-    claims_df = build_claims(day, contracts_df, freq_df, sev_df)
+    cedents_df, contracts_df, claims_df = apply_scenario(day)
     write_csv(cedents_df, output_dir / "cedents.csv")
     write_csv(contracts_df, output_dir / "contracts.csv")
     write_csv(claims_df, output_dir / "claims.csv")
 
-    typer.echo(f"Generating baseline datasets for day {day}")
+    typer.echo(f"Generating scenario datasets for day {day}")
     typer.echo(f"Scenario: {DAY_STORY[day]}")
+    typer.echo("Scenario details:")
+    for detail in describe_scenario(day, claims_df):
+        typer.echo(f"  - {detail}")
     typer.echo("Created files:")
     typer.echo(
         f"  - {(output_dir / 'cedents.csv').relative_to(PROJECT_ROOT)} "
@@ -301,11 +473,28 @@ def build_day(day: int) -> None:
     )
 
 
+def build_all_days() -> None:
+    for day in DAY_STORY:
+        build_day(day)
+
+
 @app.command()
 def main(
-    day: int = typer.Option(..., "--day", help="Demo day to prepare, from 1 to 10."),
+    day: int | None = typer.Option(None, "--day", help="Demo day to prepare, from 1 to 10."),
+    all_days: bool = typer.Option(
+        False,
+        "--all",
+        help="Generate scenario data for all ten demo days.",
+    ),
 ) -> None:
-    build_day(day)
+    if all_days and day is not None:
+        raise typer.BadParameter("choose either --day or --all, not both")
+    if not all_days and day is None:
+        raise typer.BadParameter("provide --day or pass --all")
+    if all_days:
+        build_all_days()
+        return
+    build_day(validate_day(day))
 
 
 if __name__ == "__main__":

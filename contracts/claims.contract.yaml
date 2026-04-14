@@ -50,6 +50,16 @@ schema_contract:
     glossary_term: loss_ratio
 
 rules:
+  - id: schema_contract.claims_shape
+    type: schema_contract
+    severity: critical
+    owner: claims-analytics
+    blocking: true
+    description: Claims schema must match the declared contract.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
   - id: completeness.claim_id
     type: completeness
     column: claim_id
@@ -171,4 +181,3 @@ rules:
     slo:
       target_pass_rate: 0.95
       window_days: 30
-

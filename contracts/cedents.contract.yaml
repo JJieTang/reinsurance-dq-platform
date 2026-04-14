@@ -34,6 +34,16 @@ schema_contract:
     glossary_term: onboarding_date
 
 rules:
+  - id: schema_contract.cedents_shape
+    type: schema_contract
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Cedent schema must match the declared contract.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
   - id: completeness.cedent_id
     type: completeness
     column: cedent_id
@@ -89,4 +99,3 @@ rules:
     slo:
       target_pass_rate: 0.95
       window_days: 30
-

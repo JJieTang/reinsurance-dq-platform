@@ -46,6 +46,16 @@ schema_contract:
     glossary_term: line_of_business
 
 rules:
+  - id: schema_contract.contracts_shape
+    type: schema_contract
+    severity: critical
+    owner: underwriting-platform
+    blocking: true
+    description: Contract schema must match the declared contract.
+    slo:
+      target_pass_rate: 1.0
+      window_days: 30
+
   - id: completeness.contract_id
     type: completeness
     column: contract_id
@@ -151,4 +161,3 @@ rules:
     slo:
       target_pass_rate: 0.95
       window_days: 30
-

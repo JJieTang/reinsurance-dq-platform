@@ -45,7 +45,7 @@ class DQEngine:
             "enum": self._check_enum,
             "regex": self._check_regex,
             "date_consistency": self._check_date_consistency,
-            "referential_integrity": self._check_not_implemented,
+            "referential_integrity": self._check_referential_integrity,
             "freshness": self._check_not_implemented,
             "volume": self._check_not_implemented,
         }
@@ -382,6 +382,71 @@ class DQEngine:
             details=(
                 f"date consistency found {records_failed} invalid rows; "
                 f"sample invalid pairs: {sample_pairs}"
+            ),
+        )
+
+    def _check_referential_integrity(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        reference = rule.references
+        if column_name is None or reference is None:
+            raise ValueError("referential_integrity rule requires a column and references")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+        if reference.dataset not in related_datasets:
+            raise ValueError(
+                f"referential_integrity rule '{rule.id}' requires related dataset "
+                f"'{reference.dataset}' in the run context"
+            )
+
+        reference_df = related_datasets[reference.dataset]
+        if reference.column not in reference_df.columns:
+            raise ValueError(
+                f"referential_integrity rule '{rule.id}' requires reference column "
+                f"'{reference.column}' in dataset '{reference.dataset}'"
+            )
+
+        source_rows = df.where(~self._missing_value_expression(df, column_name)).alias("source")
+        reference_keys = (
+            reference_df.where(~self._missing_value_expression(reference_df, reference.column))
+            .select(F.col(reference.column).alias(reference.column))
+            .distinct()
+            .alias("reference")
+        )
+        join_condition = F.col(f"source.{column_name}") == F.col(f"reference.{reference.column}")
+        failing_rows = source_rows.join(reference_keys, join_condition, "left_anti")
+        records_checked = source_rows.count()
+        records_failed = failing_rows.count()
+        sample_missing_keys = [
+            row[column_name]
+            for row in (
+                failing_rows.select(column_name)
+                .distinct()
+                .orderBy(F.col(column_name))
+                .limit(5)
+                .collect()
+            )
+        ]
+        sample_preview = ", ".join(str(value) for value in sample_missing_keys) or "none"
+        passed = records_failed == 0
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold=f"{column_name} must exist in {reference.dataset}.{reference.column}",
+            details=(
+                f"found {records_failed} rows whose {column_name} values are missing from "
+                f"{reference.dataset}.{reference.column}; sample keys: {sample_preview}"
             ),
         )
 

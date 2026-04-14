@@ -41,10 +41,10 @@ class DQEngine:
             "schema_contract": self._check_schema_contract,
             "completeness": self._check_completeness,
             "uniqueness": self._check_uniqueness,
-            "range": self._check_not_implemented,
-            "enum": self._check_not_implemented,
-            "regex": self._check_not_implemented,
-            "date_consistency": self._check_not_implemented,
+            "range": self._check_range,
+            "enum": self._check_enum,
+            "regex": self._check_regex,
+            "date_consistency": self._check_date_consistency,
             "referential_integrity": self._check_not_implemented,
             "freshness": self._check_not_implemented,
             "volume": self._check_not_implemented,
@@ -196,6 +196,195 @@ class DQEngine:
             ),
         )
 
+    def _check_range(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        if column_name is None:
+            raise ValueError("range rule requires a column")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+
+        applicable_rows = df.where(~self._missing_value_expression(df, column_name))
+        failure_condition: Any = F.lit(False)
+        if rule.min_value is not None:
+            failure_condition = failure_condition | (F.col(column_name) < F.lit(rule.min_value))
+        if rule.max_value is not None:
+            failure_condition = failure_condition | (F.col(column_name) > F.lit(rule.max_value))
+
+        records_checked, records_failed = self._summarize_condition(
+            applicable_rows,
+            failure_condition,
+        )
+        min_text = "-inf" if rule.min_value is None else f"{rule.min_value:g}"
+        max_text = "inf" if rule.max_value is None else f"{rule.max_value:g}"
+        passed = records_failed == 0
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold=f"{min_text} <= {column_name} <= {max_text}",
+            details=(
+                f"column {column_name} range check found {records_failed} failures "
+                f"across {records_checked} non-null rows"
+            ),
+        )
+
+    def _check_enum(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        if column_name is None:
+            raise ValueError("enum rule requires a column")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+
+        allowed_values = rule.allowed_values or []
+        applicable_rows = df.where(~self._missing_value_expression(df, column_name))
+        records_checked, records_failed = self._summarize_condition(
+            applicable_rows,
+            ~F.col(column_name).isin(allowed_values),
+        )
+        invalid_values = [
+            row[column_name]
+            for row in (
+                applicable_rows.where(~F.col(column_name).isin(allowed_values))
+                .select(column_name)
+                .distinct()
+                .orderBy(F.col(column_name))
+                .limit(5)
+                .collect()
+            )
+        ]
+        invalid_preview = ", ".join(str(value) for value in invalid_values) or "none"
+        passed = records_failed == 0
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold=f"allowed values in {allowed_values}",
+            details=(
+                f"column {column_name} has {records_failed} values outside the enum; "
+                f"sample invalid values: {invalid_preview}"
+            ),
+        )
+
+    def _check_regex(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        column_name = rule.column
+        if column_name is None:
+            raise ValueError("regex rule requires a column")
+        if column_name not in df.columns:
+            return self._build_missing_column_result(df, rule, business_date)
+
+        pattern = rule.pattern or ""
+        applicable_rows = df.where(~self._missing_value_expression(df, column_name))
+        records_checked, records_failed = self._summarize_condition(
+            applicable_rows,
+            ~F.col(column_name).cast("string").rlike(pattern),
+        )
+        invalid_values = [
+            row[column_name]
+            for row in (
+                applicable_rows.where(~F.col(column_name).cast("string").rlike(pattern))
+                .select(column_name)
+                .distinct()
+                .orderBy(F.col(column_name))
+                .limit(5)
+                .collect()
+            )
+        ]
+        invalid_preview = ", ".join(str(value) for value in invalid_values) or "none"
+        passed = records_failed == 0
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold=f"regex match {pattern}",
+            details=(
+                f"column {column_name} has {records_failed} regex mismatches; "
+                f"sample invalid values: {invalid_preview}"
+            ),
+        )
+
+    def _check_date_consistency(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        del contract
+        start_column = rule.start_column
+        end_column = rule.end_column
+        if start_column is None or end_column is None:
+            raise ValueError("date_consistency rule requires start_column and end_column")
+
+        missing_columns = [column for column in (start_column, end_column) if column not in df.columns]
+        if missing_columns:
+            return self._build_missing_columns_result(df, rule, business_date, missing_columns)
+
+        applicable_rows = df.where(
+            F.col(start_column).isNotNull() & F.col(end_column).isNotNull()
+        )
+        records_checked, records_failed = self._summarize_condition(
+            applicable_rows,
+            F.col(end_column) <= F.col(start_column),
+        )
+        failing_pairs = [
+            (row[start_column], row[end_column])
+            for row in (
+                applicable_rows.where(F.col(end_column) <= F.col(start_column))
+                .select(start_column, end_column)
+                .limit(5)
+                .collect()
+            )
+        ]
+        sample_pairs = ", ".join(f"{start}->{end}" for start, end in failing_pairs) or "none"
+        passed = records_failed == 0
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=records_checked,
+            records_failed=records_failed,
+            threshold=f"{end_column} > {start_column}",
+            details=(
+                f"date consistency found {records_failed} invalid rows; "
+                f"sample invalid pairs: {sample_pairs}"
+            ),
+        )
+
     def _check_not_implemented(
         self,
         df: DataFrame,
@@ -285,6 +474,35 @@ class DQEngine:
             threshold="column must exist",
             details=f"column {rule.column} is missing from dataframe",
         )
+
+    def _build_missing_columns_result(
+        self,
+        df: DataFrame,
+        rule: RuleContract,
+        business_date: date,
+        missing_columns: list[str],
+    ) -> DQResult:
+        records_checked = df.count()
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=False,
+            records_checked=records_checked,
+            records_failed=records_checked,
+            threshold="all referenced columns must exist",
+            details=f"missing columns: {', '.join(missing_columns)}",
+        )
+
+    def _summarize_condition(
+        self,
+        df: DataFrame,
+        failure_condition: Any,
+    ) -> tuple[int, int]:
+        summary = df.select(
+            F.count(F.lit(1)).alias("records_checked"),
+            F.sum(F.when(failure_condition, 1).otherwise(0)).alias("records_failed"),
+        ).collect()[0]
+        return int(summary["records_checked"]), int(summary["records_failed"] or 0)
 
 
 def expected_schema(contract: DatasetContract) -> list[tuple[str, str]]:

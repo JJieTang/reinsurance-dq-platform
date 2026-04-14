@@ -83,6 +83,7 @@ def test_run_command_invokes_pipeline_once(monkeypatch: Any, tmp_path: Path) -> 
                             "check_results": [object(), object()],
                             "pass_rate": 0.75,
                             "row_count": 42,
+                            "error_message": None,
                         },
                     )()
                 ]

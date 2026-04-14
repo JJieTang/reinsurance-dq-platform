@@ -13,9 +13,11 @@ from src.pipeline import (
     business_date_to_day_number,
     build_schema_drift_result,
     calculate_pass_rate,
+    dataset_file_path,
     persist_dataset_run,
     resolve_required_dataset_ids,
     resolve_selected_dataset_ids,
+    run_pipeline,
 )
 
 
@@ -250,3 +252,35 @@ def test_build_schema_drift_result_marks_run_as_failed_check() -> None:
     assert result.passed is False
     assert "old123" in result.details
     assert "new456" in result.details
+
+
+def test_run_pipeline_records_failed_run_when_dataset_file_is_missing(tmp_path: Path) -> None:
+    store = Metastore(tmp_path / "metastore.duckdb")
+    artifacts = run_pipeline(
+        business_date=date(2025, 1, 11),
+        dataset_ids=["claims"],
+        spark=object(),
+        store=store,
+        contracts=[make_contract("claims")],
+    )
+
+    assert len(artifacts.datasets) == 1
+    artifact = artifacts.datasets[0]
+    assert artifact.status == "failed"
+    assert artifact.dataframe is None
+    assert artifact.row_count is None
+    assert artifact.pass_rate is None
+    assert artifact.error_message is not None
+    assert str(dataset_file_path("claims", date(2025, 1, 11))) in artifact.error_message
+
+    run_row = store.connect().execute(
+        """
+        SELECT status, error_message
+        FROM runs
+        WHERE run_id = ?
+        """,
+        [artifact.run_id],
+    ).fetchone()
+    assert run_row is not None
+    assert run_row[0] == "failed"
+    assert str(dataset_file_path("claims", date(2025, 1, 11))) in run_row[1]

@@ -27,16 +27,17 @@ class DatasetRunArtifacts:
     dataset_id: str
     contract: DatasetContract
     data_path: Path
-    dataframe: DataFrame
+    dataframe: DataFrame | None
     run_id: str
-    row_count: int
-    schema_hash: str
+    row_count: int | None
+    schema_hash: str | None
     previous_schema_hash: str | None
     schema_drift_detected: bool
     profile: dict[str, Any]
     check_results: list[DQResult]
-    pass_rate: float
+    pass_rate: float | None
     status: str
+    error_message: str | None = None
 
 
 @dataclass(slots=True)
@@ -59,31 +60,37 @@ def run_pipeline(
     contract_list = list(contracts) if contracts is not None else load_all_contracts()
     contracts_by_id = {contract.dataset.id: contract for contract in contract_list}
     selected_ids = resolve_selected_dataset_ids(dataset_ids, contracts_by_id)
-    loaded_frames = load_related_datasets(selected_ids, contracts_by_id, business_date, spark)
     engine = DQEngine(store=store)
-    for dataframe in loaded_frames.values():
-        dataframe.persist(StorageLevel.MEMORY_AND_DISK)
+    loaded_frames: dict[str, DataFrame] = {}
 
     dataset_artifacts: list[DatasetRunArtifacts] = []
     try:
         for dataset_id in selected_ids:
             contract = contracts_by_id[dataset_id]
-            dataframe = loaded_frames[dataset_id]
             run_id = store.start_run(dataset_id, business_date)
-            row_count = dataframe.count()
-            schema_hash = compute_schema_hash(dataframe)
+            data_path = dataset_file_path(dataset_id, business_date)
             previous_schema_hash = store.get_dataset_schema_hash(dataset_id)
-            schema_drift_detected = (
-                previous_schema_hash is not None and previous_schema_hash != schema_hash
-            )
-            profile = profile_dataset(dataframe, business_date, row_count=row_count)
 
             try:
+                related_frames = load_related_datasets_for_dataset(
+                    dataset_id=dataset_id,
+                    contracts_by_id=contracts_by_id,
+                    business_date=business_date,
+                    spark=spark,
+                    loaded_frames=loaded_frames,
+                )
+                dataframe = related_frames[dataset_id]
+                row_count = dataframe.count()
+                schema_hash = compute_schema_hash(dataframe)
+                schema_drift_detected = (
+                    previous_schema_hash is not None and previous_schema_hash != schema_hash
+                )
+                profile = profile_dataset(dataframe, business_date, row_count=row_count)
                 check_results = engine.run(
                     df=dataframe,
                     contract=contract,
                     business_date=business_date,
-                    related_datasets=loaded_frames,
+                    related_datasets=related_frames,
                     run_id=run_id,
                 )
                 if schema_drift_detected:
@@ -107,13 +114,39 @@ def run_pipeline(
                     profile=profile,
                 )
                 status = "succeeded"
-            except Exception as exc:
+                error_message = None
+            except FileNotFoundError as exc:
+                error_message = str(exc)
                 store.finish_run(
                     run_id=run_id,
                     status="failed",
-                    row_count=row_count,
-                    schema_hash=schema_hash,
-                    error_message=str(exc),
+                    error_message=error_message,
+                )
+                dataset_artifacts.append(
+                    DatasetRunArtifacts(
+                        dataset_id=dataset_id,
+                        contract=contract,
+                        data_path=data_path,
+                        dataframe=None,
+                        run_id=run_id,
+                        row_count=None,
+                        schema_hash=None,
+                        previous_schema_hash=previous_schema_hash,
+                        schema_drift_detected=False,
+                        profile={},
+                        check_results=[],
+                        pass_rate=None,
+                        status="failed",
+                        error_message=error_message,
+                    )
+                )
+                continue
+            except Exception as exc:
+                error_message = str(exc)
+                store.finish_run(
+                    run_id=run_id,
+                    status="failed",
+                    error_message=error_message,
                 )
                 raise
 
@@ -121,7 +154,7 @@ def run_pipeline(
                 DatasetRunArtifacts(
                     dataset_id=dataset_id,
                     contract=contract,
-                    data_path=dataset_path_for(dataset_id, business_date),
+                    data_path=data_path,
                     dataframe=dataframe,
                     run_id=run_id,
                     row_count=row_count,
@@ -132,6 +165,7 @@ def run_pipeline(
                     check_results=check_results,
                     pass_rate=pass_rate,
                     status=status,
+                    error_message=error_message,
                 )
             )
     finally:
@@ -215,6 +249,29 @@ def load_related_datasets(
     }
 
 
+def load_related_datasets_for_dataset(
+    dataset_id: str,
+    contracts_by_id: dict[str, DatasetContract],
+    business_date: date,
+    spark: SparkSession,
+    loaded_frames: dict[str, DataFrame],
+) -> dict[str, DataFrame]:
+    """Load one selected dataset and its dependencies, reusing cached Spark frames."""
+    required_ids = resolve_required_dataset_ids([dataset_id], contracts_by_id)
+    for required_id in required_ids:
+        if required_id in loaded_frames:
+            continue
+        dataframe = load_dataset_frame(
+            spark=spark,
+            dataset_id=required_id,
+            contract=contracts_by_id[required_id],
+            business_date=business_date,
+        )
+        dataframe.persist(StorageLevel.MEMORY_AND_DISK)
+        loaded_frames[required_id] = dataframe
+    return {required_id: loaded_frames[required_id] for required_id in required_ids}
+
+
 def load_dataset_frame(
     spark: SparkSession,
     dataset_id: str,
@@ -229,11 +286,16 @@ def load_dataset_frame(
 
 def dataset_path_for(dataset_id: str, business_date: date) -> Path:
     """Resolve the raw CSV path that corresponds to a business date."""
-    day_number = business_date_to_day_number(business_date)
-    path = RAW_DATA_DIR / f"day_{day_number}" / f"{dataset_id}.csv"
+    path = dataset_file_path(dataset_id, business_date)
     if not path.exists():
         raise FileNotFoundError(f"Missing raw dataset for {dataset_id}: {path}")
     return path
+
+
+def dataset_file_path(dataset_id: str, business_date: date) -> Path:
+    """Build the expected raw CSV path even if the file is missing."""
+    day_number = business_date_to_day_number(business_date)
+    return RAW_DATA_DIR / f"day_{day_number}" / f"{dataset_id}.csv"
 
 
 def business_date_to_day_number(

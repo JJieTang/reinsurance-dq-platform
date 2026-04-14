@@ -135,11 +135,15 @@ def run(
         f"{parsed_business_date.isoformat()}."
     )
     for artifact in artifacts.datasets:
+        pass_rate_text = "n/a" if artifact.pass_rate is None else f"{artifact.pass_rate:.2%}"
+        row_count_text = "n/a" if artifact.row_count is None else str(artifact.row_count)
+        error_suffix = "" if artifact.error_message is None else f", error={artifact.error_message}"
         typer.echo(
             f"- {artifact.dataset_id}: status={artifact.status}, "
             f"checks={len(artifact.check_results)}, "
-            f"pass_rate={artifact.pass_rate:.2%}, "
-            f"row_count={artifact.row_count}"
+            f"pass_rate={pass_rate_text}, "
+            f"row_count={row_count_text}"
+            f"{error_suffix}"
         )
 
 

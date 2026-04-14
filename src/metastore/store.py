@@ -227,6 +227,28 @@ class Metastore:
             ],
         )
 
+    def get_recent_row_counts(
+        self,
+        dataset_id: str,
+        before_business_date: date,
+        limit: int = 7,
+    ) -> list[int]:
+        """Return recent completed run row counts before the given business date."""
+        rows = self.connect().execute(
+            """
+            SELECT row_count
+            FROM runs
+            WHERE dataset_id = ?
+              AND business_date < ?
+              AND status = 'succeeded'
+              AND row_count IS NOT NULL
+            ORDER BY business_date DESC
+            LIMIT ?
+            """,
+            [dataset_id, before_business_date, limit],
+        ).fetchall()
+        return [int(row[0]) for row in rows]
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)

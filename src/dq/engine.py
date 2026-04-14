@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
+from statistics import mean, stdev
 from typing import Any
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from src.contracts.models import DatasetContract, RuleContract, SchemaContract
+from src.metastore.store import Metastore
 
 
 @dataclass(slots=True)
@@ -36,7 +38,8 @@ class DQResult:
 class DQEngine:
     """Run declarative data quality rules against a Spark DataFrame."""
 
-    def __init__(self) -> None:
+    def __init__(self, store: Metastore | None = None) -> None:
+        self.store = store
         self._handlers = {
             "schema_contract": self._check_schema_contract,
             "completeness": self._check_completeness,
@@ -47,7 +50,7 @@ class DQEngine:
             "date_consistency": self._check_date_consistency,
             "referential_integrity": self._check_referential_integrity,
             "freshness": self._check_not_implemented,
-            "volume": self._check_not_implemented,
+            "volume": self._check_volume,
         }
 
     def run(
@@ -447,6 +450,60 @@ class DQEngine:
             details=(
                 f"found {records_failed} rows whose {column_name} values are missing from "
                 f"{reference.dataset}.{reference.column}; sample keys: {sample_preview}"
+            ),
+        )
+
+    def _check_volume(
+        self,
+        df: DataFrame,
+        contract: DatasetContract,
+        rule: RuleContract,
+        business_date: date,
+        _related_datasets: dict[str, DataFrame],
+    ) -> DQResult:
+        if self.store is None:
+            raise ValueError("volume rules require a Metastore instance on DQEngine")
+        if rule.baseline != "rolling_mean_7d":
+            raise ValueError(f"unsupported volume baseline: {rule.baseline}")
+
+        current_row_count = df.count()
+        history = self.store.get_recent_row_counts(contract.dataset.id, business_date, limit=7)
+        minimum_history = 3
+        sigma = rule.tolerance_sigma if rule.tolerance_sigma is not None else 3.0
+
+        if len(history) < minimum_history:
+            return self._build_result(
+                rule=rule,
+                business_date=business_date,
+                passed=True,
+                records_checked=1,
+                records_failed=0,
+                threshold=f"rolling mean +/- {sigma:g} sigma",
+                details=(
+                    f"insufficient history for volume baseline: found {len(history)} prior runs, "
+                    f"need at least {minimum_history}; current row count is {current_row_count}"
+                ),
+            )
+
+        baseline_mean = mean(history)
+        baseline_stddev = stdev(history)
+        lower_bound = baseline_mean - (sigma * baseline_stddev)
+        upper_bound = baseline_mean + (sigma * baseline_stddev)
+        if baseline_stddev == 0:
+            passed = current_row_count == int(baseline_mean)
+        else:
+            passed = lower_bound <= current_row_count <= upper_bound
+
+        return self._build_result(
+            rule=rule,
+            business_date=business_date,
+            passed=passed,
+            records_checked=1,
+            records_failed=0 if passed else 1,
+            threshold=f"{lower_bound:.2f} <= row_count <= {upper_bound:.2f}",
+            details=(
+                f"current row count {current_row_count}; baseline mean {baseline_mean:.2f}; "
+                f"baseline stddev {baseline_stddev:.2f}; history={history}"
             ),
         )
 

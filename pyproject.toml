@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reinsurance-dq-platform"
+version = "0.1.0"
+description = "Prototype reinsurance data quality and catalog platform built with PySpark, DuckDB, FastAPI, and Streamlit."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "duckdb==1.*",
+  "faker>=37,<38",
+  "fastapi>=0.115,<1.0",
+  "plotly>=6,<7",
+  "pydantic>=2.10,<3.0",
+  "pyspark==3.5.*",
+  "pyvis>=0.3,<0.4",
+  "pyyaml>=6,<7",
+  "streamlit>=1.44,<2.0",
+  "typer>=0.15,<1.0",
+  "uvicorn>=0.34,<1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9.0",
+  "pytest-cov>=6.1,<7.0",
+  "ruff>=0.11,<1.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools]
+packages = [
+  "src",
+  "src.certification",
+  "src.contracts",
+  "src.dq",
+  "src.incidents",
+  "src.metastore",
+  "src.pipeline",
+]
+

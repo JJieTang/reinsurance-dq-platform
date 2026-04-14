@@ -11,6 +11,7 @@ from src.metastore import Metastore
 from src.pipeline import (
     DEMO_START_DATE,
     business_date_to_day_number,
+    build_schema_drift_result,
     calculate_pass_rate,
     persist_dataset_run,
     resolve_required_dataset_ids,
@@ -186,6 +187,19 @@ def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> No
         row_count=10,
         pass_rate=1.0,
         check_results=[check_result],
+        profile={
+            "columns": [
+                {
+                    "column_name": "claim_id",
+                    "ordinal_position": 1,
+                    "data_type": "string",
+                    "null_rate": 0.0,
+                    "distinct_count": 10,
+                    "sample_values": ["CLM0001", "CLM0002"],
+                    "pii_flag": False,
+                }
+            ]
+        },
     )
 
     run_row = store.connect().execute(
@@ -211,7 +225,28 @@ def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> No
         WHERE dataset_id = 'claims'
         """
     ).fetchone()
+    column_row = store.connect().execute(
+        """
+        SELECT last_profiled_run_id, null_rate, distinct_count, sample_values, pii_flag
+        FROM columns
+        WHERE dataset_id = 'claims' AND column_name = 'claim_id'
+        """
+    ).fetchone()
 
     assert run_row == ("succeeded", 10, "abc123", 1.0)
     assert check_row == ("claims", "completeness.claim_id", True)
     assert dataset_row == ("data/raw/day_1/claims.csv", "abc123")
+    assert column_row == (run_id, 0.0, 10, '["CLM0001", "CLM0002"]', False)
+
+
+def test_build_schema_drift_result_marks_run_as_failed_check() -> None:
+    result = build_schema_drift_result(
+        business_date=date(2025, 1, 6),
+        previous_schema_hash="old123",
+        current_schema_hash="new456",
+    )
+
+    assert result.rule_id == "system.schema_drift"
+    assert result.passed is False
+    assert "old123" in result.details
+    assert "new456" in result.details

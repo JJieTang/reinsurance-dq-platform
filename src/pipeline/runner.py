@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
+from pyspark import StorageLevel
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
@@ -60,67 +61,82 @@ def run_pipeline(
     selected_ids = resolve_selected_dataset_ids(dataset_ids, contracts_by_id)
     loaded_frames = load_related_datasets(selected_ids, contracts_by_id, business_date, spark)
     engine = DQEngine(store=store)
+    for dataframe in loaded_frames.values():
+        dataframe.persist(StorageLevel.MEMORY_AND_DISK)
 
     dataset_artifacts: list[DatasetRunArtifacts] = []
-    for dataset_id in selected_ids:
-        contract = contracts_by_id[dataset_id]
-        dataframe = loaded_frames[dataset_id]
-        run_id = store.start_run(dataset_id, business_date)
-        row_count = dataframe.count()
-        schema_hash = compute_schema_hash(dataframe)
-        previous_schema_hash = store.get_dataset_schema_hash(dataset_id)
-        schema_drift_detected = (
-            previous_schema_hash is not None and previous_schema_hash != schema_hash
-        )
-        profile = profile_dataset(dataframe, business_date)
+    try:
+        for dataset_id in selected_ids:
+            contract = contracts_by_id[dataset_id]
+            dataframe = loaded_frames[dataset_id]
+            run_id = store.start_run(dataset_id, business_date)
+            row_count = dataframe.count()
+            schema_hash = compute_schema_hash(dataframe)
+            previous_schema_hash = store.get_dataset_schema_hash(dataset_id)
+            schema_drift_detected = (
+                previous_schema_hash is not None and previous_schema_hash != schema_hash
+            )
+            profile = profile_dataset(dataframe, business_date, row_count=row_count)
 
-        try:
-            check_results = engine.run(
-                df=dataframe,
-                contract=contract,
-                business_date=business_date,
-                related_datasets=loaded_frames,
-                run_id=run_id,
-            )
-            pass_rate = calculate_pass_rate(check_results)
-            persist_dataset_run(
-                store=store,
-                dataset_id=dataset_id,
-                run_id=run_id,
-                data_path=dataset_path_for(dataset_id, business_date),
-                schema_hash=schema_hash,
-                row_count=row_count,
-                pass_rate=pass_rate,
-                check_results=check_results,
-            )
-            status = "succeeded"
-        except Exception as exc:
-            store.finish_run(
-                run_id=run_id,
-                status="failed",
-                row_count=row_count,
-                schema_hash=schema_hash,
-                error_message=str(exc),
-            )
-            raise
+            try:
+                check_results = engine.run(
+                    df=dataframe,
+                    contract=contract,
+                    business_date=business_date,
+                    related_datasets=loaded_frames,
+                    run_id=run_id,
+                )
+                if schema_drift_detected:
+                    check_results.append(
+                        build_schema_drift_result(
+                            business_date=business_date,
+                            previous_schema_hash=previous_schema_hash,
+                            current_schema_hash=schema_hash,
+                        )
+                    )
+                pass_rate = calculate_pass_rate(check_results)
+                persist_dataset_run(
+                    store=store,
+                    dataset_id=dataset_id,
+                    run_id=run_id,
+                    data_path=dataset_path_for(dataset_id, business_date),
+                    schema_hash=schema_hash,
+                    row_count=row_count,
+                    pass_rate=pass_rate,
+                    check_results=check_results,
+                    profile=profile,
+                )
+                status = "succeeded"
+            except Exception as exc:
+                store.finish_run(
+                    run_id=run_id,
+                    status="failed",
+                    row_count=row_count,
+                    schema_hash=schema_hash,
+                    error_message=str(exc),
+                )
+                raise
 
-        dataset_artifacts.append(
-            DatasetRunArtifacts(
-                dataset_id=dataset_id,
-                contract=contract,
-                data_path=dataset_path_for(dataset_id, business_date),
-                dataframe=dataframe,
-                run_id=run_id,
-                row_count=row_count,
-                schema_hash=schema_hash,
-                previous_schema_hash=previous_schema_hash,
-                schema_drift_detected=schema_drift_detected,
-                profile=profile,
-                check_results=check_results,
-                pass_rate=pass_rate,
-                status=status,
+            dataset_artifacts.append(
+                DatasetRunArtifacts(
+                    dataset_id=dataset_id,
+                    contract=contract,
+                    data_path=dataset_path_for(dataset_id, business_date),
+                    dataframe=dataframe,
+                    run_id=run_id,
+                    row_count=row_count,
+                    schema_hash=schema_hash,
+                    previous_schema_hash=previous_schema_hash,
+                    schema_drift_detected=schema_drift_detected,
+                    profile=profile,
+                    check_results=check_results,
+                    pass_rate=pass_rate,
+                    status=status,
+                )
             )
-        )
+    finally:
+        for dataframe in loaded_frames.values():
+            dataframe.unpersist()
 
     return PipelineRunArtifacts(
         business_date=business_date,
@@ -281,6 +297,7 @@ def persist_dataset_run(
     row_count: int,
     pass_rate: float,
     check_results: Sequence[DQResult],
+    profile: Mapping[str, Any],
 ) -> None:
     """Write one dataset run and all of its checks to the metastore."""
     with store.transaction():
@@ -289,6 +306,12 @@ def persist_dataset_run(
             source_path=str(data_path),
             schema_hash=schema_hash,
         )
+        for column_profile in profile.get("columns", []):
+            store.upsert_column_profile(
+                dataset_id=dataset_id,
+                profile=column_profile,
+                run_id=run_id,
+            )
         for check_result in check_results:
             store.record_check(
                 run_id=run_id,
@@ -302,3 +325,29 @@ def persist_dataset_run(
             schema_hash=schema_hash,
             pass_rate=pass_rate,
         )
+
+
+def build_schema_drift_result(
+    business_date: date,
+    previous_schema_hash: str | None,
+    current_schema_hash: str,
+) -> DQResult:
+    """Create a persisted check result that makes schema drift visible in the metastore."""
+    return DQResult(
+        rule_id="system.schema_drift",
+        rule_name="Schema drift compared with previous run",
+        rule_type="schema_drift",
+        severity="warning",
+        column_ref=None,
+        passed=False,
+        records_checked=1,
+        records_failed=1,
+        failure_rate=1.0,
+        threshold="schema hash must match previous run",
+        details=(
+            f"previous schema hash={previous_schema_hash}; "
+            f"current schema hash={current_schema_hash}"
+        ),
+        checked_at=datetime.now(timezone.utc),
+        business_date=business_date,
+    )

@@ -211,6 +211,96 @@ class Metastore:
             [source_path, schema_hash, _utc_now(), dataset_id],
         )
 
+    def upsert_column_profile(
+        self,
+        dataset_id: str,
+        profile: Mapping[str, Any],
+        run_id: str,
+    ) -> None:
+        """Insert or update catalog column stats computed during a pipeline run."""
+        sample_values = profile.get("sample_values", [])
+        self.connect().execute(
+            """
+            INSERT INTO columns (
+                dataset_id,
+                column_name,
+                ordinal_position,
+                data_type,
+                last_profiled_run_id,
+                null_rate,
+                distinct_count,
+                sample_values,
+                pii_flag,
+                updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (dataset_id, column_name) DO UPDATE SET
+                ordinal_position = EXCLUDED.ordinal_position,
+                data_type = EXCLUDED.data_type,
+                last_profiled_run_id = EXCLUDED.last_profiled_run_id,
+                null_rate = EXCLUDED.null_rate,
+                distinct_count = EXCLUDED.distinct_count,
+                sample_values = EXCLUDED.sample_values,
+                pii_flag = EXCLUDED.pii_flag,
+                updated_at = EXCLUDED.updated_at
+            """,
+            [
+                dataset_id,
+                profile["column_name"],
+                profile.get("ordinal_position"),
+                profile["data_type"],
+                run_id,
+                profile.get("null_rate"),
+                profile.get("distinct_count"),
+                json.dumps(sample_values),
+                profile.get("pii_flag", False),
+                _utc_now(),
+            ],
+        )
+
+    def list_incidents(
+        self,
+        status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return incident rows as dictionaries for CLI and API consumers."""
+        query = """
+            SELECT incident_id,
+                   dataset_id,
+                   rule_id,
+                   status,
+                   severity,
+                   title,
+                   assigned_team,
+                   assigned_to,
+                   opened_at,
+                   resolved_at,
+                   updated_at
+            FROM incidents
+        """
+        parameters: list[Any] = []
+        if status is not None:
+            query += " WHERE status = ?"
+            parameters.append(status)
+        query += " ORDER BY updated_at DESC, incident_id"
+
+        rows = self.connect().execute(query, parameters).fetchall()
+        return [
+            {
+                "incident_id": row[0],
+                "dataset_id": row[1],
+                "rule_id": row[2],
+                "status": row[3],
+                "severity": row[4],
+                "title": row[5],
+                "assigned_team": row[6],
+                "assigned_to": row[7],
+                "opened_at": row[8],
+                "resolved_at": row[9],
+                "updated_at": row[10],
+            }
+            for row in rows
+        ]
+
     def record_check(
         self,
         run_id: str,

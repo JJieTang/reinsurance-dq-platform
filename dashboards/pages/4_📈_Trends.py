@@ -16,9 +16,11 @@ from dashboards.api_client import (
     get_datasets,
 )
 from dashboards.ui_support import CERTIFICATION_COLORS, render_empty_state, render_page_header
+from src.contracts.loader import ContractLoadError, load_all_contracts
 
 DEFAULT_SLO_TARGET = 0.95
-TREND_WINDOW_DAYS = 10
+DEFAULT_TREND_WINDOW_DAYS = 10
+TREND_WINDOW_OPTIONS = [10, 20, 30]
 STORY_RULE_HINTS = ("loss_ratio", "schema", "volume")
 
 
@@ -58,11 +60,19 @@ def main() -> None:
     selected_dataset_id = _resolve_selected_dataset_id(datasets)
     dataset_options = [str(dataset["dataset_id"]) for dataset in datasets]
     with toolbar_left:
+        picker_column, window_column = st.columns([2, 1])
+    with picker_column:
         selected_dataset_id = st.selectbox(
             "Dataset",
             options=dataset_options,
             index=dataset_options.index(selected_dataset_id),
             format_func=lambda dataset_id: _format_dataset_option(dataset_id, datasets),
+        )
+    with window_column:
+        window_days = st.select_slider(
+            "Window (days)",
+            options=TREND_WINDOW_OPTIONS,
+            value=DEFAULT_TREND_WINDOW_DAYS,
         )
     st.query_params["dataset_id"] = selected_dataset_id
 
@@ -72,11 +82,14 @@ def main() -> None:
             recent_runs = get_dataset_runs(selected_dataset_id, limit=30)
             dataset_trend = get_dataset_trend(
                 selected_dataset_id,
-                days=TREND_WINDOW_DAYS,
+                days=window_days,
             )
     except APIClientError as exc:
         st.error(str(exc))
         st.stop()
+
+    rule_targets = _load_rule_targets().get(selected_dataset_id, {})
+    dataset_slo_target = _compute_dataset_slo_target(rule_targets)
 
     _render_page_header(dataset_detail, dataset_trend)
 
@@ -96,7 +109,7 @@ def main() -> None:
         float(daily_frame["pass_rate"].min()) if not daily_frame.empty else None
     )
     days_below_target = (
-        int((daily_frame["pass_rate"] < DEFAULT_SLO_TARGET).sum())
+        int((daily_frame["pass_rate"] < dataset_slo_target).sum())
         if not daily_frame.empty
         else 0
     )
@@ -106,16 +119,24 @@ def main() -> None:
     with summary_columns[1]:
         st.metric("Worst Day In Window", _format_percent(worst_pass_rate))
     with summary_columns[2]:
-        st.metric("Days Below 95% Target", days_below_target)
+        st.metric(
+            f"Days Below {_format_percent(dataset_slo_target)} Target",
+            days_below_target,
+        )
     with summary_columns[3]:
         st.metric("Rules Tracked", len(dataset_trend.get("series", [])))
 
     st.markdown("#### Daily Pass Rate")
-    st.caption(
-        "The red line is a fixed 95% platform target for the prototype. "
-        "It gives us one easy reference point while the API does not yet expose "
-        "rule-level SLO targets."
-    )
+    if rule_targets:
+        st.caption(
+            "The red line is derived from the dataset contract by averaging the declared "
+            "rule SLO targets. Each mini-chart below uses the exact target for that rule."
+        )
+    else:
+        st.caption(
+            "No local contract targets were available for this dataset, so the charts fall "
+            "back to the default 95% demo target."
+        )
     if daily_frame.empty:
         render_empty_state(
             "No run-level pass-rate history is available yet.",
@@ -123,12 +144,16 @@ def main() -> None:
         )
     else:
         st.plotly_chart(
-            _build_daily_pass_rate_figure(daily_frame),
+            _build_daily_pass_rate_figure(daily_frame, dataset_slo_target),
             width="stretch",
             key=f"daily-pass-rate-{selected_dataset_id}",
         )
 
-    storyline = _build_storyline(dataset_trend)
+    storyline = _build_storyline(
+        dataset_trend=dataset_trend,
+        rule_targets=rule_targets,
+        dataset_slo_target=dataset_slo_target,
+    )
     st.markdown("#### Storyline")
     if storyline:
         for sentence in storyline:
@@ -136,7 +161,7 @@ def main() -> None:
     else:
         render_empty_state(
             "Every tracked rule stayed at or above the target.",
-            "The selected time window did not show any rule falling below the prototype SLO threshold.",
+            "The selected time window did not show any rule falling below its declared contract target.",
             tone="success",
         )
 
@@ -150,7 +175,11 @@ def main() -> None:
         return
 
     for series in sorted_series:
-        _render_rule_trend_card(series)
+        _render_rule_trend_card(
+            series,
+            target_pass_rate=rule_targets.get(str(series["rule_id"]), dataset_slo_target),
+            window_days=window_days,
+        )
 
 
 def _apply_trends_styles() -> None:
@@ -314,8 +343,8 @@ def _build_daily_pass_rate_frame(runs: list[dict[str, Any]]) -> pd.DataFrame:
     return frame.sort_values("business_date").reset_index(drop=True)
 
 
-def _build_daily_pass_rate_figure(frame: pd.DataFrame) -> Any:
-    """Build the top-level daily pass-rate line chart with a fixed SLO target line."""
+def _build_daily_pass_rate_figure(frame: pd.DataFrame, target_pass_rate: float) -> Any:
+    """Build the top-level daily pass-rate line chart with a contract-derived SLO target line."""
     chart_frame = frame.copy()
     chart_frame["pass_rate_percent"] = chart_frame["pass_rate"] * 100
 
@@ -337,7 +366,7 @@ def _build_daily_pass_rate_figure(frame: pd.DataFrame) -> Any:
         line_color="#2563eb",
         marker_color="#2563eb",
     )
-    below_target = chart_frame[chart_frame["pass_rate"] < DEFAULT_SLO_TARGET]
+    below_target = chart_frame[chart_frame["pass_rate"] < target_pass_rate]
     if not below_target.empty:
         figure.add_scatter(
             x=below_target["business_date"],
@@ -347,10 +376,10 @@ def _build_daily_pass_rate_figure(frame: pd.DataFrame) -> Any:
             marker={"color": "#d97706", "size": 10},
         )
     figure.add_hline(
-        y=DEFAULT_SLO_TARGET * 100,
+        y=target_pass_rate * 100,
         line_dash="dash",
         line_color="#b91c1c",
-        annotation_text="95% target",
+        annotation_text=f"{target_pass_rate * 100:.0f}% target",
         annotation_position="top left",
     )
     figure.update_layout(
@@ -364,7 +393,35 @@ def _build_daily_pass_rate_figure(frame: pd.DataFrame) -> Any:
     return figure
 
 
-def _build_storyline(dataset_trend: dict[str, Any]) -> list[str]:
+@st.cache_data(show_spinner=False)
+def _load_rule_targets() -> dict[str, dict[str, float]]:
+    """Load rule-level SLO targets from local dataset contracts."""
+    try:
+        contracts = load_all_contracts()
+    except ContractLoadError:
+        return {}
+
+    targets_by_dataset: dict[str, dict[str, float]] = {}
+    for contract in contracts:
+        targets_by_dataset[contract.dataset.id] = {
+            rule.id: float(rule.slo.target_pass_rate) for rule in contract.rules
+        }
+    return targets_by_dataset
+
+
+def _compute_dataset_slo_target(rule_targets: dict[str, float]) -> float:
+    """Derive one dataset-level target from the declared rule targets."""
+    if not rule_targets:
+        return DEFAULT_SLO_TARGET
+    return sum(rule_targets.values()) / len(rule_targets)
+
+
+def _build_storyline(
+    *,
+    dataset_trend: dict[str, Any],
+    rule_targets: dict[str, float],
+    dataset_slo_target: float,
+) -> list[str]:
     """Summarize the most interesting rule degradations into plain-language bullets."""
     storyline: list[str] = []
     for series in _sort_rule_series(dataset_trend.get("series", [])):
@@ -374,16 +431,17 @@ def _build_storyline(dataset_trend: dict[str, Any]) -> list[str]:
 
         worst_point = min(points, key=lambda point: float(point["pass_rate"]))
         worst_rate = float(worst_point["pass_rate"])
-        if worst_rate >= DEFAULT_SLO_TARGET:
+        target_pass_rate = rule_targets.get(str(series["rule_id"]), dataset_slo_target)
+        if worst_rate >= target_pass_rate:
             continue
 
         days_below_target = sum(
-            1 for point in points if float(point["pass_rate"]) < DEFAULT_SLO_TARGET
+            1 for point in points if float(point["pass_rate"]) < target_pass_rate
         )
         storyline.append(
             f"{series['rule_name']} dropped to {_format_percent(worst_rate)} on "
             f"{worst_point['business_date']} and spent {days_below_target} day(s) "
-            "below target."
+            f"below its {_format_percent(target_pass_rate)} target."
         )
 
     return storyline[:4]
@@ -420,8 +478,13 @@ def _worst_pass_rate(series: dict[str, Any]) -> float:
     return min(float(point["pass_rate"]) for point in points)
 
 
-def _render_rule_trend_card(series: dict[str, Any]) -> None:
-    """Render one rule's 10-day mini chart plus a small summary strip."""
+def _render_rule_trend_card(
+    series: dict[str, Any],
+    *,
+    target_pass_rate: float,
+    window_days: int,
+) -> None:
+    """Render one rule's selected-window mini chart plus a small summary strip."""
     points = series.get("points", [])
     if not points:
         return
@@ -433,7 +496,7 @@ def _render_rule_trend_card(series: dict[str, Any]) -> None:
 
     worst_rate = float(chart_frame["pass_rate"].min())
     latest_rate = float(chart_frame.iloc[-1]["pass_rate"])
-    days_below_target = int((chart_frame["pass_rate"] < DEFAULT_SLO_TARGET).sum())
+    days_below_target = int((chart_frame["pass_rate"] < target_pass_rate).sum())
 
     title_columns = st.columns([3, 1, 1, 1])
     with title_columns[0]:
@@ -446,16 +509,27 @@ def _render_rule_trend_card(series: dict[str, Any]) -> None:
     with title_columns[2]:
         st.metric("Latest", _format_percent(latest_rate))
     with title_columns[3]:
-        st.metric("Days < 95%", days_below_target)
+        st.metric(f"Days < {_format_percent(target_pass_rate)}", days_below_target)
 
     st.plotly_chart(
-        _build_rule_trend_figure(chart_frame, str(series["rule_name"])),
+        _build_rule_trend_figure(
+            chart_frame,
+            str(series["rule_name"]),
+            target_pass_rate=target_pass_rate,
+            window_days=window_days,
+        ),
         width="stretch",
         key=f"rule-trend-{series['rule_id']}",
     )
 
 
-def _build_rule_trend_figure(chart_frame: pd.DataFrame, rule_name: str) -> Any:
+def _build_rule_trend_figure(
+    chart_frame: pd.DataFrame,
+    rule_name: str,
+    *,
+    target_pass_rate: float,
+    window_days: int,
+) -> Any:
     """Build one compact rule-level chart so small degradations stay visible."""
     chart_frame = chart_frame.copy()
 
@@ -469,14 +543,14 @@ def _build_rule_trend_figure(chart_frame: pd.DataFrame, rule_name: str) -> Any:
             "pass_rate_percent": ":.1f",
             "checks_evaluated": True,
         },
-        title=f"{rule_name} · {TREND_WINDOW_DAYS}-day rule trend",
+        title=f"{rule_name} · {window_days}-day rule trend",
     )
     figure.update_traces(
         name="Rule pass rate",
         line_color="#0f766e",
         marker_color="#0f766e",
     )
-    below_target = chart_frame[chart_frame["pass_rate"] < DEFAULT_SLO_TARGET]
+    below_target = chart_frame[chart_frame["pass_rate"] < target_pass_rate]
     if not below_target.empty:
         figure.add_scatter(
             x=below_target["business_date"],
@@ -486,7 +560,7 @@ def _build_rule_trend_figure(chart_frame: pd.DataFrame, rule_name: str) -> Any:
             marker={"color": "#dc2626", "size": 9},
         )
     figure.add_hline(
-        y=DEFAULT_SLO_TARGET * 100,
+        y=target_pass_rate * 100,
         line_dash="dot",
         line_color="#b91c1c",
     )

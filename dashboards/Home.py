@@ -14,7 +14,12 @@ from dashboards.api_client import (
     get_datasets,
     get_incidents,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo, render_empty_state
+from dashboards.ui_support import (
+    CERTIFICATION_COLORS,
+    compute_30d_slo,
+    render_empty_state,
+    render_page_header,
+)
 
 DOMAIN_ORDER = {
     "underwriting": 0,
@@ -28,12 +33,11 @@ st.set_page_config(page_title="Home | Reinsurance DQ Platform", layout="wide")
 def main() -> None:
     """Render the homepage summary for platform health and dataset ownership."""
     _apply_home_styles()
-    st.title("Reinsurance DQ Platform")
-    st.caption(
+    _toolbar_left, should_refresh = render_page_header(
+        "Reinsurance DQ Platform",
         "Operational snapshot across data quality, incidents, and certification signals."
     )
-
-    if st.button("Refresh snapshot", type="secondary"):
+    if should_refresh:
         clear_dashboard_caches()
         st.rerun()
 

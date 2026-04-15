@@ -12,7 +12,11 @@ from dashboards.api_client import (
     get_datasets,
     get_lineage_graph,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS, render_empty_state
+from dashboards.ui_support import (
+    CERTIFICATION_COLORS,
+    render_empty_state,
+    render_page_header,
+)
 
 LAYER_ORDER = ("source", "raw", "curated", "reporting")
 LAYER_X_POSITIONS = {
@@ -37,18 +41,14 @@ st.set_page_config(page_title="Lineage | Reinsurance DQ Platform", layout="wide"
 def main() -> None:
     """Render the medallion-style lineage graph and supporting summaries."""
     _apply_lineage_styles()
-    st.title("Lineage Graph")
-    st.caption(
+    _toolbar_left, should_refresh = render_page_header(
+        "Lineage Graph",
         "Trace data from source through raw, curated, and reporting layers, then jump into "
-        "the datasets that sit behind each node."
+        "the datasets that sit behind each node.",
     )
-
-    toolbar_left, toolbar_right = st.columns([5, 1])
-    with toolbar_right:
-        st.write("")
-        if st.button("Refresh", width="stretch"):
-            clear_dashboard_caches()
-            st.rerun()
+    if should_refresh:
+        clear_dashboard_caches()
+        st.rerun()
 
     try:
         with st.spinner("Loading lineage graph..."):

@@ -100,3 +100,20 @@ def render_empty_state(title: str, body: str, *, tone: str = "info") -> None:
         """,
         unsafe_allow_html=True,
     )
+
+
+def render_page_header(
+    title: str,
+    caption: str,
+    *,
+    refresh_label: str = "Refresh",
+    toolbar_weights: tuple[int, int] = (5, 1),
+) -> tuple[Any, bool]:
+    """Render a consistent page header and return the left toolbar column plus refresh state."""
+    st.title(title)
+    st.caption(caption)
+    toolbar_left, toolbar_right = st.columns(list(toolbar_weights))
+    with toolbar_right:
+        st.write("")
+        refreshed = st.button(refresh_label, width="stretch")
+    return toolbar_left, refreshed

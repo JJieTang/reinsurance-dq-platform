@@ -13,7 +13,7 @@ from dashboards.api_client import (
     get_datasets,
     get_glossary,
 )
-from dashboards.ui_support import render_empty_state
+from dashboards.ui_support import render_empty_state, render_page_header
 
 
 st.set_page_config(page_title="Glossary | Reinsurance DQ Platform", layout="wide")
@@ -22,23 +22,19 @@ st.set_page_config(page_title="Glossary | Reinsurance DQ Platform", layout="wide
 def main() -> None:
     """Render the business glossary with cross-references into dataset pages."""
     _apply_glossary_styles()
-    st.title("Business Glossary")
-    st.caption(
+    toolbar_left, should_refresh = render_page_header(
+        "Business Glossary",
         "Look up business terms, see who owns them, and jump from a definition into the "
-        "datasets that use that meaning."
+        "datasets that use that meaning.",
     )
-
-    toolbar_left, toolbar_right = st.columns([5, 1])
     with toolbar_left:
         search_query = st.text_input(
             "Search terms",
             placeholder="Try loss ratio, premium, cedent, reported date...",
         ).strip()
-    with toolbar_right:
-        st.write("")
-        if st.button("Refresh", width="stretch"):
-            clear_dashboard_caches()
-            st.rerun()
+    if should_refresh:
+        clear_dashboard_caches()
+        st.rerun()
 
     try:
         with st.spinner("Loading glossary terms..."):

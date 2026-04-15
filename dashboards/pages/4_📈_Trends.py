@@ -15,7 +15,7 @@ from dashboards.api_client import (
     get_dataset_trend,
     get_datasets,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS, render_empty_state
+from dashboards.ui_support import CERTIFICATION_COLORS, render_empty_state, render_page_header
 
 DEFAULT_SLO_TARGET = 0.95
 TREND_WINDOW_DAYS = 10
@@ -28,18 +28,14 @@ st.set_page_config(page_title="Trends | Reinsurance DQ Platform", layout="wide")
 def main() -> None:
     """Render the quality trend page for one dataset across the demo window."""
     _apply_trends_styles()
-    st.title("Quality Trends")
-    st.caption(
+    toolbar_left, should_refresh = render_page_header(
+        "Quality Trends",
         "Watch the quality story across business dates: steady periods, degradations, "
-        "sharp incidents, and recovery."
+        "sharp incidents, and recovery.",
     )
-
-    toolbar_left, toolbar_right = st.columns([5, 1])
-    with toolbar_right:
-        st.write("")
-        if st.button("Refresh", width="stretch"):
-            clear_dashboard_caches()
-            st.rerun()
+    if should_refresh:
+        clear_dashboard_caches()
+        st.rerun()
 
     try:
         with st.spinner("Loading trend data from the API..."):
@@ -61,12 +57,13 @@ def main() -> None:
 
     selected_dataset_id = _resolve_selected_dataset_id(datasets)
     dataset_options = [str(dataset["dataset_id"]) for dataset in datasets]
-    selected_dataset_id = toolbar_left.selectbox(
-        "Dataset",
-        options=dataset_options,
-        index=dataset_options.index(selected_dataset_id),
-        format_func=lambda dataset_id: _format_dataset_option(dataset_id, datasets),
-    )
+    with toolbar_left:
+        selected_dataset_id = st.selectbox(
+            "Dataset",
+            options=dataset_options,
+            index=dataset_options.index(selected_dataset_id),
+            format_func=lambda dataset_id: _format_dataset_option(dataset_id, datasets),
+        )
     st.query_params["dataset_id"] = selected_dataset_id
 
     try:

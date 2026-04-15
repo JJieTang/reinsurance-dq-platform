@@ -13,7 +13,7 @@ from dashboards.api_client import (
     get_datasets,
     search_datasets,
 )
-from dashboards.ui_support import render_empty_state
+from dashboards.ui_support import render_empty_state, render_page_header
 
 
 st.set_page_config(page_title="Catalog | Reinsurance DQ Platform", layout="wide")
@@ -22,20 +22,18 @@ st.set_page_config(page_title="Catalog | Reinsurance DQ Platform", layout="wide"
 def main() -> None:
     """Render the searchable catalog with client-side facets."""
     _apply_catalog_styles()
-    st.title("Dataset Catalog")
-    st.caption("Search across registered datasets, then narrow the results with metadata facets.")
-
-    toolbar_left, toolbar_right = st.columns([5, 1])
+    toolbar_left, should_refresh = render_page_header(
+        "Dataset Catalog",
+        "Search across registered datasets, then narrow the results with metadata facets.",
+    )
     with toolbar_left:
         search_query = st.text_input(
             "Search datasets",
             placeholder="Try claims, underwriting-platform, cedent, premium...",
         ).strip()
-    with toolbar_right:
-        st.write("")
-        if st.button("Refresh", width="stretch"):
-            clear_dashboard_caches()
-            st.rerun()
+    if should_refresh:
+        clear_dashboard_caches()
+        st.rerun()
 
     try:
         with st.spinner("Loading catalog entries..."):

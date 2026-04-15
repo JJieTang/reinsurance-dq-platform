@@ -18,7 +18,12 @@ from dashboards.api_client import (
     get_lineage_graph,
     update_incident,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo, render_empty_state
+from dashboards.ui_support import (
+    CERTIFICATION_COLORS,
+    compute_30d_slo,
+    render_empty_state,
+    render_page_header,
+)
 
 TAB_LABELS = [
     "Overview",
@@ -35,15 +40,13 @@ st.set_page_config(page_title="Dataset | Reinsurance DQ Platform", layout="wide"
 def main() -> None:
     """Render one dataset detail page with a Day 7 overview-focused layout."""
     _apply_dataset_styles()
-    st.title("Dataset Explorer")
-    st.caption("Inspect one dataset's ownership, quality posture, and recent operating context.")
-
-    toolbar_left, toolbar_right = st.columns([4, 1])
-    with toolbar_right:
-        st.write("")
-        if st.button("Refresh", width="stretch"):
-            clear_dashboard_caches()
-            st.rerun()
+    toolbar_left, should_refresh = render_page_header(
+        "Dataset Explorer",
+        "Inspect one dataset's ownership, quality posture, and recent operating context.",
+    )
+    if should_refresh:
+        clear_dashboard_caches()
+        st.rerun()
 
     try:
         with st.spinner("Loading dataset metadata..."):
@@ -65,12 +68,13 @@ def main() -> None:
 
     selected_dataset_id = _resolve_selected_dataset_id(datasets)
     dataset_options = [dataset["dataset_id"] for dataset in datasets]
-    selected_dataset_id = toolbar_left.selectbox(
-        "Dataset",
-        options=dataset_options,
-        index=dataset_options.index(selected_dataset_id),
-        format_func=lambda dataset_id: _format_dataset_option(dataset_id, datasets),
-    )
+    with toolbar_left:
+        selected_dataset_id = st.selectbox(
+            "Dataset",
+            options=dataset_options,
+            index=dataset_options.index(selected_dataset_id),
+            format_func=lambda dataset_id: _format_dataset_option(dataset_id, datasets),
+        )
     st.query_params["dataset_id"] = selected_dataset_id
 
     try:

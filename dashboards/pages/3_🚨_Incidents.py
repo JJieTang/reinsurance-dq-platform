@@ -16,7 +16,7 @@ from dashboards.api_client import (
     get_incidents,
     update_incident,
 )
-from dashboards.ui_support import render_empty_state
+from dashboards.ui_support import render_empty_state, render_page_header
 
 STATUS_TABS = [
     ("open", "Open"),
@@ -39,8 +39,10 @@ st.set_page_config(page_title="Incidents | Reinsurance DQ Platform", layout="wid
 def main() -> None:
     """Render the incidents workspace with triage filters and mini trend charts."""
     _apply_incidents_styles()
-    st.title("Incident Workspace")
-    st.caption("Review open issues, watch their trend, and capture triage notes in one place.")
+    _toolbar_left, should_refresh = render_page_header(
+        "Incident Workspace",
+        "Review open issues, watch their trend, and capture triage notes in one place.",
+    )
 
     try:
         with st.spinner("Loading incident workspace data..."):
@@ -53,11 +55,9 @@ def main() -> None:
         )
         st.stop()
 
-    refresh_column, spacer_column = st.columns([1, 5])
-    with refresh_column:
-        if st.button("Refresh", width="stretch"):
-            clear_dashboard_caches()
-            st.rerun()
+    if should_refresh:
+        clear_dashboard_caches()
+        st.rerun()
 
     selected_severities = st.sidebar.multiselect(
         "Severity",

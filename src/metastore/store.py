@@ -193,6 +193,49 @@ class Metastore:
             return None
         return row[0]
 
+    def get_dataset_record(self, dataset_id: str) -> dict[str, Any] | None:
+        """Return one dataset metadata record as a dictionary."""
+        row = self.connect().execute(
+            """
+            SELECT dataset_id,
+                   dataset_name,
+                   domain,
+                   tier,
+                   sensitivity,
+                   owner_team,
+                   business_owner,
+                   data_steward,
+                   sla_freshness_hours,
+                   description,
+                   source_path,
+                   current_schema_hash,
+                   certification,
+                   glossary_coverage
+            FROM datasets
+            WHERE dataset_id = ?
+            """,
+            [dataset_id],
+        ).fetchone()
+        if row is None:
+            return None
+
+        return {
+            "dataset_id": row[0],
+            "dataset_name": row[1],
+            "domain": row[2],
+            "tier": row[3],
+            "sensitivity": row[4],
+            "owner_team": row[5],
+            "business_owner": row[6],
+            "data_steward": row[7],
+            "sla_freshness_hours": row[8],
+            "description": row[9],
+            "source_path": row[10],
+            "current_schema_hash": row[11],
+            "certification": row[12],
+            "glossary_coverage": row[13],
+        }
+
     def update_dataset_runtime_metadata(
         self,
         dataset_id: str,
@@ -209,6 +252,22 @@ class Metastore:
             WHERE dataset_id = ?
             """,
             [source_path, schema_hash, _utc_now(), dataset_id],
+        )
+
+    def update_dataset_certification(
+        self,
+        dataset_id: str,
+        certification: str,
+    ) -> None:
+        """Persist the latest certification label for a dataset."""
+        self.connect().execute(
+            """
+            UPDATE datasets
+            SET certification = ?,
+                updated_at = ?
+            WHERE dataset_id = ?
+            """,
+            [certification, _utc_now(), dataset_id],
         )
 
     def upsert_column_profile(
@@ -604,6 +663,51 @@ class Metastore:
             [dataset_id, before_business_date, limit],
         ).fetchall()
         return [int(row[0]) for row in rows]
+
+    def get_average_pass_rate(
+        self,
+        dataset_id: str,
+        start_business_date: date,
+        end_business_date: date,
+    ) -> float | None:
+        """Return the average dataset pass rate across succeeded runs in a date window."""
+        row = self.connect().execute(
+            """
+            SELECT AVG(pass_rate)
+            FROM runs
+            WHERE dataset_id = ?
+              AND business_date >= ?
+              AND business_date <= ?
+              AND status = 'succeeded'
+              AND pass_rate IS NOT NULL
+            """,
+            [dataset_id, start_business_date, end_business_date],
+        ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return float(row[0])
+
+    def get_latest_successful_run_date(
+        self,
+        dataset_id: str,
+        as_of_date: date,
+    ) -> date | None:
+        """Return the latest successful run date on or before the provided date."""
+        row = self.connect().execute(
+            """
+            SELECT business_date
+            FROM runs
+            WHERE dataset_id = ?
+              AND business_date <= ?
+              AND status = 'succeeded'
+            ORDER BY business_date DESC, finished_at DESC NULLS LAST, run_id DESC
+            LIMIT 1
+            """,
+            [dataset_id, as_of_date],
+        ).fetchone()
+        if row is None:
+            return None
+        return row[0]
 
 
 def _utc_now() -> datetime:

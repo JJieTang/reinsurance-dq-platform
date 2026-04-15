@@ -5,7 +5,6 @@ from typing import Any
 from urllib.parse import quote
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from dashboards.api_client import (
     APIClientError,
@@ -92,7 +91,7 @@ def main() -> None:
             "Install project dependencies, including `pyvis`, before opening the lineage page.",
         )
         st.stop()
-    components.html(graph_html, height=760, scrolling=False)
+    st.iframe(graph_html, height=760, width="stretch")
 
     st.markdown("#### Dataset-Focused Context")
     _render_focus_context(

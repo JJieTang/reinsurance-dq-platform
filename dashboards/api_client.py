@@ -93,6 +93,13 @@ def get_glossary(limit: int = 100) -> list[dict[str, Any]]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def get_glossary_term(term_id: str) -> dict[str, Any]:
+    """Return one glossary term with its dataset-column mappings."""
+    payload = _get_json(f"/glossary/{term_id}")
+    return _expect_object(payload, f"glossary term '{term_id}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
     """Return search-ranked dataset results for catalog exploration."""
     payload = _get_json("/search", {"q": query, "limit": limit})

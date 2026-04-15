@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import contextmanager
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -235,6 +235,250 @@ class Metastore:
             "certification": row[12],
             "glossary_coverage": row[13],
         }
+
+    def list_datasets(self) -> list[dict[str, Any]]:
+        """Return all datasets with their current open incident count."""
+        rows = self.connect().execute(
+            """
+            SELECT datasets.dataset_id,
+                   datasets.dataset_name,
+                   datasets.domain,
+                   datasets.tier,
+                   datasets.sensitivity,
+                   datasets.owner_team,
+                   datasets.business_owner,
+                   datasets.data_steward,
+                   datasets.sla_freshness_hours,
+                   datasets.description,
+                   datasets.source_path,
+                   datasets.current_schema_hash,
+                   datasets.certification,
+                   datasets.glossary_coverage,
+                   COALESCE(incident_counts.open_incident_count, 0) AS open_incident_count
+            FROM datasets
+            LEFT JOIN (
+                SELECT dataset_id, COUNT(*) AS open_incident_count
+                FROM incidents
+                WHERE status = 'open'
+                GROUP BY dataset_id
+            ) AS incident_counts
+              ON datasets.dataset_id = incident_counts.dataset_id
+            ORDER BY datasets.domain, datasets.dataset_name, datasets.dataset_id
+            """
+        ).fetchall()
+        return [
+            {
+                "dataset_id": row[0],
+                "dataset_name": row[1],
+                "domain": row[2],
+                "tier": row[3],
+                "sensitivity": row[4],
+                "owner_team": row[5],
+                "business_owner": row[6],
+                "data_steward": row[7],
+                "sla_freshness_hours": row[8],
+                "description": row[9],
+                "source_path": row[10],
+                "current_schema_hash": row[11],
+                "certification": row[12],
+                "glossary_coverage": row[13],
+                "open_incident_count": row[14],
+            }
+            for row in rows
+        ]
+
+    def count_open_incidents(self, dataset_id: str) -> int:
+        """Return how many incidents are still open for a dataset."""
+        row = self.connect().execute(
+            """
+            SELECT COUNT(*)
+            FROM incidents
+            WHERE dataset_id = ?
+              AND status = 'open'
+            """,
+            [dataset_id],
+        ).fetchone()
+        if row is None:
+            return 0
+        return int(row[0])
+
+    def get_dataset_columns(self, dataset_id: str) -> list[dict[str, Any]]:
+        """Return catalog column metadata for one dataset."""
+        rows = self.connect().execute(
+            """
+            SELECT column_name,
+                   ordinal_position,
+                   data_type,
+                   is_required,
+                   glossary_term_id,
+                   description,
+                   last_profiled_run_id,
+                   null_rate,
+                   distinct_count,
+                   sample_values,
+                   pii_flag,
+                   updated_at
+            FROM columns
+            WHERE dataset_id = ?
+            ORDER BY ordinal_position NULLS LAST, column_name
+            """,
+            [dataset_id],
+        ).fetchall()
+        return [
+            {
+                "column_name": row[0],
+                "ordinal_position": row[1],
+                "data_type": row[2],
+                "is_required": row[3],
+                "glossary_term_id": row[4],
+                "description": row[5],
+                "last_profiled_run_id": row[6],
+                "null_rate": row[7],
+                "distinct_count": row[8],
+                "sample_values": json.loads(row[9]) if row[9] else [],
+                "pii_flag": row[10],
+                "updated_at": row[11],
+            }
+            for row in rows
+        ]
+
+    def list_dataset_runs(
+        self,
+        dataset_id: str,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Return the most recent runs for a dataset."""
+        rows = self.connect().execute(
+            """
+            SELECT run_id,
+                   business_date,
+                   status,
+                   started_at,
+                   finished_at,
+                   row_count,
+                   schema_hash,
+                   pass_rate,
+                   error_message
+            FROM runs
+            WHERE dataset_id = ?
+            ORDER BY business_date DESC, started_at DESC, run_id DESC
+            LIMIT ?
+            """,
+            [dataset_id, limit],
+        ).fetchall()
+        return [
+            {
+                "run_id": row[0],
+                "business_date": row[1],
+                "status": row[2],
+                "started_at": row[3],
+                "finished_at": row[4],
+                "row_count": row[5],
+                "schema_hash": row[6],
+                "pass_rate": row[7],
+                "error_message": row[8],
+            }
+            for row in rows
+        ]
+
+    def list_dataset_checks(
+        self,
+        dataset_id: str,
+        run_id: str,
+    ) -> list[dict[str, Any]]:
+        """Return all persisted check results for one dataset run."""
+        rows = self.connect().execute(
+            """
+            SELECT rule_id,
+                   rule_name,
+                   rule_type,
+                   severity,
+                   column_ref,
+                   passed,
+                   records_checked,
+                   records_failed,
+                   failure_rate,
+                   threshold_value,
+                   details,
+                   checked_at,
+                   business_date
+            FROM checks
+            WHERE dataset_id = ?
+              AND run_id = ?
+            ORDER BY checked_at, rule_id
+            """,
+            [dataset_id, run_id],
+        ).fetchall()
+        return [
+            {
+                "rule_id": row[0],
+                "rule_name": row[1],
+                "rule_type": row[2],
+                "severity": row[3],
+                "column_ref": row[4],
+                "passed": row[5],
+                "records_checked": row[6],
+                "records_failed": row[7],
+                "failure_rate": row[8],
+                "threshold": row[9],
+                "details": row[10],
+                "checked_at": row[11],
+                "business_date": row[12],
+            }
+            for row in rows
+        ]
+
+    def list_dataset_rule_trends(
+        self,
+        dataset_id: str,
+        days: int = 30,
+    ) -> list[dict[str, Any]]:
+        """Return daily pass rates for each rule using the latest run date as the anchor."""
+        latest_business_date = self.get_latest_run_date(dataset_id)
+        if latest_business_date is None:
+            return []
+
+        cutoff_date = latest_business_date - timedelta(days=max(days - 1, 0))
+        rows = self.connect().execute(
+            """
+            SELECT rule_id,
+                   COALESCE(NULLIF(rule_name, ''), rule_id) AS rule_name,
+                   business_date,
+                   AVG(CASE WHEN passed THEN 1.0 ELSE 0.0 END) AS pass_rate,
+                   COUNT(*) AS checks_evaluated
+            FROM checks
+            WHERE dataset_id = ?
+              AND business_date >= ?
+              AND business_date <= ?
+            GROUP BY rule_id, COALESCE(NULLIF(rule_name, ''), rule_id), business_date
+            ORDER BY rule_id, business_date
+            """,
+            [dataset_id, cutoff_date, latest_business_date],
+        ).fetchall()
+        return [
+            {
+                "rule_id": row[0],
+                "rule_name": row[1],
+                "business_date": row[2],
+                "pass_rate": float(row[3]),
+                "checks_evaluated": row[4],
+            }
+            for row in rows
+        ]
+
+    def get_latest_run_date(self, dataset_id: str) -> date | None:
+        """Return the latest business date recorded for a dataset."""
+        row = self.connect().execute(
+            """
+            SELECT MAX(business_date)
+            FROM runs
+            WHERE dataset_id = ?
+            """,
+            [dataset_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return row[0]
 
     def update_dataset_runtime_metadata(
         self,

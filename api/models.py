@@ -1,4 +1,8 @@
-from pydantic import BaseModel
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from pydantic import BaseModel, Field
 
 
 class HealthResponse(BaseModel):
@@ -6,3 +10,116 @@ class HealthResponse(BaseModel):
 
     status: str
 
+
+class DatasetSummaryResponse(BaseModel):
+    """Compact dataset record used by the catalog list view."""
+
+    dataset_id: str
+    dataset_name: str
+    domain: str
+    tier: int
+    sensitivity: str
+    owner_team: str
+    business_owner: str
+    data_steward: str
+    sla_freshness_hours: int
+    description: str | None = None
+    source_path: str | None = None
+    current_schema_hash: str | None = None
+    certification: str
+    glossary_coverage: float
+    open_incident_count: int
+
+
+class DatasetColumnResponse(BaseModel):
+    """Column-level metadata and profile stats for one dataset column."""
+
+    column_name: str
+    ordinal_position: int | None = None
+    data_type: str
+    is_required: bool
+    glossary_term_id: str | None = None
+    description: str | None = None
+    last_profiled_run_id: str | None = None
+    null_rate: float | None = None
+    distinct_count: int | None = None
+    sample_values: list[str] = Field(default_factory=list)
+    pii_flag: bool
+    updated_at: datetime
+
+
+class DatasetDetailResponse(BaseModel):
+    """Full dataset metadata returned by the dataset detail endpoint."""
+
+    dataset_id: str
+    dataset_name: str
+    domain: str
+    tier: int
+    sensitivity: str
+    owner_team: str
+    business_owner: str
+    data_steward: str
+    sla_freshness_hours: int
+    description: str | None = None
+    source_path: str | None = None
+    current_schema_hash: str | None = None
+    certification: str
+    glossary_coverage: float
+    open_incident_count: int
+    columns: list[DatasetColumnResponse] = Field(default_factory=list)
+
+
+class DatasetRunResponse(BaseModel):
+    """Recent pipeline execution metadata for one dataset."""
+
+    run_id: str
+    business_date: date
+    status: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    row_count: int | None = None
+    schema_hash: str | None = None
+    pass_rate: float | None = None
+    error_message: str | None = None
+
+
+class DatasetCheckResponse(BaseModel):
+    """One DQ rule result for a specific dataset run."""
+
+    rule_id: str
+    rule_name: str | None = None
+    rule_type: str
+    severity: str
+    column_ref: str | None = None
+    passed: bool
+    records_checked: int
+    records_failed: int
+    failure_rate: float | None = None
+    threshold: str | None = None
+    details: str | None = None
+    checked_at: datetime
+    business_date: date
+
+
+class RuleTrendPointResponse(BaseModel):
+    """Daily trend point for one rule."""
+
+    business_date: date
+    pass_rate: float
+    checks_evaluated: int
+
+
+class RuleTrendSeriesResponse(BaseModel):
+    """Time series for a single DQ rule."""
+
+    rule_id: str
+    rule_name: str
+    points: list[RuleTrendPointResponse] = Field(default_factory=list)
+
+
+class DatasetTrendResponse(BaseModel):
+    """Trend payload used by charts in the dataset quality page."""
+
+    dataset_id: str
+    days: int
+    series: list[RuleTrendSeriesResponse] = Field(default_factory=list)

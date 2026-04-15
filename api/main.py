@@ -2,9 +2,19 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Query
 
-from api.models import HealthResponse
+from api.dependencies import get_metastore
+from api.models import (
+    DatasetCheckResponse,
+    DatasetDetailResponse,
+    DatasetRunResponse,
+    DatasetSummaryResponse,
+    DatasetTrendResponse,
+    HealthResponse,
+    RuleTrendPointResponse,
+    RuleTrendSeriesResponse,
+)
 from src.metastore import Metastore
 
 API_TAGS_METADATA = [
@@ -48,8 +58,107 @@ def create_app(store: Metastore | None = None) -> FastAPI:
         """Return a minimal health signal so clients can verify the API is up."""
         return HealthResponse(status="ok")
 
+    @app.get("/datasets", response_model=list[DatasetSummaryResponse], tags=["datasets"])
+    def list_datasets(
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[DatasetSummaryResponse]:
+        """List all datasets with summary metadata for the catalog page."""
+        return [
+            DatasetSummaryResponse.model_validate(record)
+            for record in metastore.list_datasets()
+        ]
+
+    @app.get("/datasets/{dataset_id}", response_model=DatasetDetailResponse, tags=["datasets"])
+    def get_dataset(
+        dataset_id: str,
+        metastore: Metastore = Depends(get_metastore),
+    ) -> DatasetDetailResponse:
+        """Return one dataset and its column metadata."""
+        dataset = _get_dataset_or_404(metastore, dataset_id)
+        dataset["open_incident_count"] = metastore.count_open_incidents(dataset_id)
+        dataset["columns"] = metastore.get_dataset_columns(dataset_id)
+        return DatasetDetailResponse.model_validate(dataset)
+
+    @app.get(
+        "/datasets/{dataset_id}/runs",
+        response_model=list[DatasetRunResponse],
+        tags=["datasets"],
+    )
+    def list_dataset_runs(
+        dataset_id: str,
+        limit: int = Query(default=10, ge=1, le=100),
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[DatasetRunResponse]:
+        """Return recent runs for one dataset."""
+        _get_dataset_or_404(metastore, dataset_id)
+        return [
+            DatasetRunResponse.model_validate(record)
+            for record in metastore.list_dataset_runs(dataset_id=dataset_id, limit=limit)
+        ]
+
+    @app.get(
+        "/datasets/{dataset_id}/checks",
+        response_model=list[DatasetCheckResponse],
+        tags=["datasets"],
+    )
+    def list_dataset_checks(
+        dataset_id: str,
+        run_id: str = Query(..., min_length=1),
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[DatasetCheckResponse]:
+        """Return all check results for one dataset run."""
+        _get_dataset_or_404(metastore, dataset_id)
+        checks = metastore.list_dataset_checks(dataset_id=dataset_id, run_id=run_id)
+        if not checks:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No checks found for dataset '{dataset_id}' and run '{run_id}'.",
+            )
+        return [DatasetCheckResponse.model_validate(record) for record in checks]
+
+    @app.get(
+        "/datasets/{dataset_id}/trend",
+        response_model=DatasetTrendResponse,
+        tags=["datasets"],
+    )
+    def get_dataset_trend(
+        dataset_id: str,
+        days: int = Query(default=30, ge=1, le=365),
+        metastore: Metastore = Depends(get_metastore),
+    ) -> DatasetTrendResponse:
+        """Return daily pass-rate trends grouped by rule for one dataset."""
+        _get_dataset_or_404(metastore, dataset_id)
+        trend_rows = metastore.list_dataset_rule_trends(dataset_id=dataset_id, days=days)
+        series_by_rule: dict[str, RuleTrendSeriesResponse] = {}
+        for row in trend_rows:
+            rule_id = row["rule_id"]
+            if rule_id not in series_by_rule:
+                series_by_rule[rule_id] = RuleTrendSeriesResponse(
+                    rule_id=rule_id,
+                    rule_name=row["rule_name"],
+                )
+            series_by_rule[rule_id].points.append(
+                RuleTrendPointResponse(
+                    business_date=row["business_date"],
+                    pass_rate=row["pass_rate"],
+                    checks_evaluated=row["checks_evaluated"],
+                )
+            )
+
+        return DatasetTrendResponse(
+            dataset_id=dataset_id,
+            days=days,
+            series=list(series_by_rule.values()),
+        )
+
     return app
 
 
 app = create_app()
 
+
+def _get_dataset_or_404(metastore: Metastore, dataset_id: str) -> dict[str, object]:
+    dataset = metastore.get_dataset_record(dataset_id)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' was not found.")
+    return dataset

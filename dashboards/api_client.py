@@ -48,6 +48,13 @@ def get_dataset_runs(dataset_id: str, limit: int = 30) -> list[dict[str, Any]]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def get_dataset_detail(dataset_id: str) -> dict[str, Any]:
+    """Return full metadata for one dataset, including profiled columns."""
+    payload = _get_json(f"/datasets/{dataset_id}")
+    return _expect_object(payload, f"dataset '{dataset_id}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
     """Return search-ranked dataset results for catalog exploration."""
     payload = _get_json("/search", {"q": query, "limit": limit})
@@ -111,4 +118,11 @@ def _expect_list(payload: Any, resource_name: str) -> list[dict[str, Any]]:
     """Validate that an endpoint returned the list shape the UI expects."""
     if not isinstance(payload, list):
         raise APIClientError(f"Expected {resource_name} payload to be a JSON list.")
+    return payload
+
+
+def _expect_object(payload: Any, resource_name: str) -> dict[str, Any]:
+    """Validate that an endpoint returned one JSON object."""
+    if not isinstance(payload, dict):
+        raise APIClientError(f"Expected {resource_name} payload to be a JSON object.")
     return payload

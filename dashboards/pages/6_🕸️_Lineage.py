@@ -14,6 +14,7 @@ from dashboards.api_client import (
 )
 from dashboards.ui_support import (
     CERTIFICATION_COLORS,
+    open_dataset_page,
     render_empty_state,
     render_page_header,
 )
@@ -41,7 +42,7 @@ st.set_page_config(page_title="Lineage | Reinsurance DQ Platform", layout="wide"
 def main() -> None:
     """Render the medallion-style lineage graph and supporting summaries."""
     _apply_lineage_styles()
-    _toolbar_left, should_refresh = render_page_header(
+    toolbar_left, should_refresh = render_page_header(
         "Lineage Graph",
         "Trace data from source through raw, curated, and reporting layers, then jump into "
         "the datasets that sit behind each node.",
@@ -73,6 +74,14 @@ def main() -> None:
         str(dataset["dataset_id"]): dataset for dataset in datasets
     }
     selected_dataset_id = _resolve_dataset_focus(dataset_lookup)
+    dataset_options = sorted(dataset_lookup.keys())
+    with toolbar_left:
+        selected_dataset_id = st.selectbox(
+            "Dataset",
+            options=dataset_options,
+            index=dataset_options.index(selected_dataset_id),
+            format_func=lambda dataset_id: _format_dataset_option(dataset_id, dataset_lookup),
+        )
     st.query_params["dataset_id"] = selected_dataset_id
 
     _render_layer_summary(lineage_graph, dataset_lookup)
@@ -193,6 +202,15 @@ def _resolve_dataset_focus(dataset_lookup: dict[str, dict[str, Any]]) -> str:
     if "claims" in dataset_ids:
         return "claims"
     return dataset_ids[0]
+
+
+def _format_dataset_option(
+    dataset_id: str,
+    dataset_lookup: dict[str, dict[str, Any]],
+) -> str:
+    """Show both dataset name and identifier in the focus selector."""
+    dataset = dataset_lookup[dataset_id]
+    return f"{dataset['dataset_name']} ({dataset_id})"
 
 
 def _render_layer_summary(
@@ -475,6 +493,12 @@ def _render_focus_context(
                 if str(node.get("dataset_id") or "") == focused_dataset_id
             ),
         )
+    if st.button(
+        "Open dataset page",
+        key=f"open-lineage-focus-{focused_dataset_id}",
+        width="stretch",
+    ):
+        open_dataset_page(focused_dataset_id)
 
     upstream_column, downstream_column = st.columns(2)
     with upstream_column:
@@ -486,7 +510,7 @@ def _render_focus_context(
             )
         else:
             for node in upstream_nodes:
-                _render_neighbor_card(node, dataset_lookup)
+                _render_neighbor_card(node, dataset_lookup, section_key="upstream")
     with downstream_column:
         st.markdown("##### Downstream")
         if not downstream_nodes:
@@ -496,7 +520,7 @@ def _render_focus_context(
             )
         else:
             for node in downstream_nodes:
-                _render_neighbor_card(node, dataset_lookup)
+                _render_neighbor_card(node, dataset_lookup, section_key="downstream")
 
 
 def _collect_neighbor_nodes(
@@ -531,7 +555,12 @@ def _collect_neighbor_nodes(
     return upstream_nodes, downstream_nodes
 
 
-def _render_neighbor_card(node: dict[str, Any], dataset_lookup: dict[str, dict[str, Any]]) -> None:
+def _render_neighbor_card(
+    node: dict[str, Any],
+    dataset_lookup: dict[str, dict[str, Any]],
+    *,
+    section_key: str,
+) -> None:
     """Render one small card for an upstream or downstream node."""
     dataset_id = str(node.get("dataset_id") or "")
     dataset = dataset_lookup.get(dataset_id)
@@ -552,7 +581,12 @@ def _render_neighbor_card(node: dict[str, Any], dataset_lookup: dict[str, dict[s
         unsafe_allow_html=True,
     )
     if dataset is not None:
-        st.markdown(f"[Open dataset page]({_build_dataset_link(dataset_id)})")
+        if st.button(
+            "Open dataset page",
+            key=f"open-lineage-neighbor-{section_key}-{node['node_id']}",
+            width="stretch",
+        ):
+            open_dataset_page(dataset_id)
 
 
 def _build_dataset_link(dataset_id: str) -> str:

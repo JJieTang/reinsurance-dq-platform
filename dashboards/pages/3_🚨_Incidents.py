@@ -16,7 +16,7 @@ from dashboards.api_client import (
     get_incidents,
     update_incident,
 )
-from dashboards.ui_support import render_empty_state, render_page_header
+from dashboards.ui_support import open_dataset_page, render_empty_state, render_page_header
 
 STATUS_TABS = [
     ("open", "Open"),
@@ -221,6 +221,12 @@ def _render_incident_card(incident: dict[str, Any], dataset_trend: dict[str, Any
     with summary_columns[3]:
         resolved_text = str(incident["resolved_at"]) if incident.get("resolved_at") else "active"
         st.metric("Resolved At", resolved_text)
+    if st.button(
+        "Open dataset page",
+        key=f"open-incident-dataset-{incident['incident_id']}",
+        width="stretch",
+    ):
+        open_dataset_page(str(incident["dataset_id"]))
 
     if incident.get("description"):
         st.write(str(incident["description"]))

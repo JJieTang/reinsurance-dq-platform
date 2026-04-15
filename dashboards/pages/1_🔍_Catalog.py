@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from html import escape
 from typing import Any
-from urllib.parse import quote
 
 import streamlit as st
 
@@ -13,7 +12,7 @@ from dashboards.api_client import (
     get_datasets,
     search_datasets,
 )
-from dashboards.ui_support import render_empty_state, render_page_header
+from dashboards.ui_support import open_dataset_page, render_empty_state, render_page_header
 
 
 st.set_page_config(page_title="Catalog | Reinsurance DQ Platform", layout="wide")
@@ -251,7 +250,6 @@ def _build_result_summary(
 def _render_result_card(dataset: dict[str, Any]) -> None:
     """Render one dataset search result as a metadata-rich card."""
     dataset_id = str(dataset["dataset_id"])
-    dataset_link = f"./Dataset?dataset_id={quote(dataset_id)}"
     description = str(dataset.get("description") or "No description provided yet.")
 
     st.markdown(
@@ -288,13 +286,16 @@ def _render_result_card(dataset: dict[str, Any]) -> None:
                     <div class="catalog-meta-value">{escape(str(dataset["open_incident_count"]))}</div>
                 </div>
             </div>
-            <a class="catalog-link" href="{dataset_link}" target="_self">
-                Open Dataset Page
-            </a>
         </div>
         """,
         unsafe_allow_html=True,
     )
+    if st.button(
+        "Open Dataset Page",
+        key=f"open-dataset-{dataset_id}",
+        width="stretch",
+    ):
+        open_dataset_page(dataset_id)
 
 
 main()

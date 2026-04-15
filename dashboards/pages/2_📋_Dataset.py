@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from html import escape
 from typing import Any
 
@@ -501,8 +502,13 @@ def _render_quarantine_tab(dataset_id: str) -> None:
         )
         return
 
+    quarantine_frame = _build_quarantine_dataframe(quarantine_rows)
+    st.caption(
+        f"Showing {len(quarantine_frame)} sampled failing row(s). The payload is flattened so "
+        "business columns stay readable instead of appearing as nested JSON."
+    )
     st.dataframe(
-        _build_quarantine_dataframe(quarantine_rows),
+        quarantine_frame,
         width="stretch",
         hide_index=True,
     )
@@ -623,7 +629,10 @@ def _build_quarantine_dataframe(quarantine_rows: list[dict[str, Any]]) -> pd.Dat
     """Flatten quarantine payloads into a reviewable table."""
     flattened_rows: list[dict[str, Any]] = []
     for row in quarantine_rows:
-        payload = {str(key): value for key, value in row.get("row_payload", {}).items()}
+        payload = {
+            str(key): _stringify_quarantine_value(value)
+            for key, value in row.get("row_payload", {}).items()
+        }
         flattened_rows.append(
             {
                 "Business Date": row["business_date"],
@@ -632,7 +641,22 @@ def _build_quarantine_dataframe(quarantine_rows: list[dict[str, Any]]) -> pd.Dat
                 **payload,
             }
         )
-    return pd.DataFrame(flattened_rows)
+    frame = pd.DataFrame(flattened_rows)
+    if frame.empty:
+        return frame
+
+    leading_columns = ["Business Date", "Rule", "Run ID"]
+    payload_columns = sorted(
+        column_name for column_name in frame.columns if column_name not in leading_columns
+    )
+    return frame[leading_columns + payload_columns]
+
+
+def _stringify_quarantine_value(value: Any) -> Any:
+    """Keep scalar values readable and serialize nested payload fragments compactly."""
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True)
+    return value
 
 
 def _build_lineage_tables(

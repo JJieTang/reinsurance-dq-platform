@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from html import escape
 from typing import Any
-from urllib.parse import quote
 
 import streamlit as st
 
@@ -13,7 +12,11 @@ from dashboards.api_client import (
     get_datasets,
     get_glossary,
 )
-from dashboards.ui_support import render_empty_state, render_page_header
+from dashboards.ui_support import (
+    open_dataset_page,
+    render_empty_state,
+    render_page_header,
+)
 
 
 st.set_page_config(page_title="Glossary | Reinsurance DQ Platform", layout="wide")
@@ -286,17 +289,12 @@ def _resolve_selected_term_id(filtered_terms: list[dict[str, Any]]) -> str:
 def _render_term_card(term: dict[str, Any], *, is_selected: bool) -> None:
     """Render one compact term card in the searchable list column."""
     term_id = str(term["term_id"])
-    term_name = str(term["term_name"])
-    first_usage_link = _build_primary_dataset_link(term)
     selected_class = " glossary-card-selected" if is_selected else ""
-    term_href = _build_term_focus_link(term_id)
-    if first_usage_link is not None:
-        term_href = first_usage_link
 
     st.markdown(
         f"""
         <div class="glossary-card{selected_class}">
-            <p class="glossary-title"><a href="{escape(term_href)}">{escape(term_name)}</a></p>
+            <p class="glossary-title">{escape(str(term["term_name"]))}</p>
             <div class="glossary-subtitle">
                 {escape(term_id)} · {escape(str(term['domain']))}
             </div>
@@ -315,9 +313,21 @@ def _render_term_card(term: dict[str, Any], *, is_selected: bool) -> None:
         unsafe_allow_html=True,
     )
 
-    if st.button("Inspect term", key=f"inspect-term-{term_id}", width="stretch"):
-        st.query_params["term_id"] = term_id
-        st.rerun()
+    button_columns = st.columns(2)
+    with button_columns[0]:
+        if st.button("Inspect term", key=f"inspect-term-{term_id}", width="stretch"):
+            st.query_params["term_id"] = term_id
+            st.rerun()
+    with button_columns[1]:
+        primary_dataset_id = _get_primary_dataset_id(term)
+        if st.button(
+            "Open dataset",
+            key=f"open-term-dataset-{term_id}",
+            width="stretch",
+            disabled=primary_dataset_id is None,
+        ):
+            if primary_dataset_id is not None:
+                open_dataset_page(primary_dataset_id)
 
 
 def _render_term_detail(term_id: str, datasets: list[dict[str, Any]]) -> None:
@@ -376,38 +386,30 @@ def _render_term_detail(term_id: str, datasets: list[dict[str, Any]]) -> None:
             """,
             unsafe_allow_html=True,
         )
-        st.markdown(
-            f"[Open dataset page]({_build_dataset_link(dataset_id)})",
-        )
+        if st.button(
+            "Open dataset page",
+            key=f"open-glossary-detail-dataset-{term_id}-{dataset_id}-{column_name}",
+            width="stretch",
+        ):
+            open_dataset_page(dataset_id)
 
 
-def _build_primary_dataset_link(term: dict[str, Any]) -> str | None:
-    """Return the first mapped dataset link so term names can deep-link immediately."""
+def _get_primary_dataset_id(term: dict[str, Any]) -> str | None:
+    """Return the first mapped dataset id so cards can jump to a stable dataset page."""
     used_in = term.get("used_in", [])
     if not used_in:
         return None
-    return _build_dataset_link(str(used_in[0]["dataset"]))
-
-
-def _build_term_focus_link(term_id: str) -> str:
-    """Return a self-link that focuses the term inside the glossary page."""
-    return f"./Glossary?term_id={quote(term_id)}"
-
-
-def _build_dataset_link(dataset_id: str) -> str:
-    """Return the deep-link to the dataset explorer page."""
-    return f"./Dataset?dataset_id={quote(dataset_id)}"
+    return str(used_in[0]["dataset"])
 
 
 def _build_usage_chip_markup(used_in: list[dict[str, Any]]) -> str:
-    """Render all usage links for a term as compact chips."""
+    """Render all usage locations for a term as compact chips."""
     chips: list[str] = []
     for usage in used_in:
         dataset_id = str(usage["dataset"])
         column_name = str(usage["column"])
         chips.append(
-            f'<a class="usage-chip" href="{escape(_build_dataset_link(dataset_id))}">'
-            f"{escape(dataset_id)}.{escape(column_name)}</a>"
+            f'<span class="usage-chip">{escape(dataset_id)}.{escape(column_name)}</span>'
         )
     return "".join(chips) if chips else '<span class="glossary-badge">No mappings yet</span>'
 

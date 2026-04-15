@@ -117,3 +117,11 @@ def render_page_header(
         st.write("")
         refreshed = st.button(refresh_label, width="stretch")
     return toolbar_left, refreshed
+
+
+def open_dataset_page(dataset_id: str) -> None:
+    """Navigate to the dataset page while preserving the selected dataset id."""
+    st.switch_page(
+        "pages/2_📋_Dataset.py",
+        query_params={"dataset_id": dataset_id},
+    )

@@ -13,6 +13,7 @@ from pyspark.sql import functions as F
 
 from src.contracts import DatasetContract, load_all_contracts
 from src.dq import DQEngine, DQResult, profile_dataset
+from src.incidents import IncidentManager
 from src.metastore import Metastore
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +62,7 @@ def run_pipeline(
     contracts_by_id = {contract.dataset.id: contract for contract in contract_list}
     selected_ids = resolve_selected_dataset_ids(dataset_ids, contracts_by_id)
     engine = DQEngine(store=store)
+    incident_manager = IncidentManager(store=store)
     loaded_frames: dict[str, DataFrame] = {}
 
     dataset_artifacts: list[DatasetRunArtifacts] = []
@@ -106,12 +108,14 @@ def run_pipeline(
                     store=store,
                     dataset_id=dataset_id,
                     run_id=run_id,
+                    business_date=business_date,
                     data_path=dataset_path_for(dataset_id, business_date),
                     schema_hash=schema_hash,
                     row_count=row_count,
                     pass_rate=pass_rate,
                     check_results=check_results,
                     profile=profile,
+                    incident_manager=incident_manager,
                 )
                 status = "succeeded"
                 error_message = None
@@ -354,12 +358,14 @@ def persist_dataset_run(
     store: Metastore,
     dataset_id: str,
     run_id: str,
+    business_date: date,
     data_path: Path,
     schema_hash: str,
     row_count: int,
     pass_rate: float,
     check_results: Sequence[DQResult],
     profile: Mapping[str, Any],
+    incident_manager: IncidentManager | None = None,
 ) -> None:
     """Write one dataset run and all of its checks to the metastore."""
     with store.transaction():
@@ -379,6 +385,13 @@ def persist_dataset_run(
                 run_id=run_id,
                 dataset_id=dataset_id,
                 check_result=check_result.as_record(),
+            )
+        if incident_manager is not None:
+            incident_manager.reconcile(
+                run_id=run_id,
+                dataset_id=dataset_id,
+                business_date=business_date,
+                check_results=check_results,
             )
         store.finish_run(
             run_id=run_id,

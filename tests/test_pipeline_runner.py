@@ -184,6 +184,7 @@ def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> No
         store=store,
         dataset_id="claims",
         run_id=run_id,
+        business_date=date(2025, 1, 1),
         data_path=Path("data/raw/day_1/claims.csv"),
         schema_hash="abc123",
         row_count=10,

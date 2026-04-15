@@ -86,6 +86,13 @@ def get_lineage_graph() -> dict[str, Any]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def get_glossary(limit: int = 100) -> list[dict[str, Any]]:
+    """Return glossary terms for semantic navigation pages."""
+    payload = _get_json("/glossary", {"limit": limit})
+    return _expect_list(payload, "glossary terms")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
     """Return search-ranked dataset results for catalog exploration."""
     payload = _get_json("/search", {"q": query, "limit": limit})

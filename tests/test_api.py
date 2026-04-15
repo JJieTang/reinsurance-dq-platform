@@ -233,6 +233,81 @@ def test_patch_incident_returns_404_for_unknown_id(tmp_path: Path) -> None:
     assert "was not found" in response.json()["detail"]
 
 
+def test_list_glossary_terms_returns_business_terms(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/glossary")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [term["term_id"] for term in payload] == ["claim_amount", "loss_ratio"]
+    assert payload[1]["used_in"] == [{"dataset": "claims", "column": "loss_ratio"}]
+
+
+def test_get_glossary_term_returns_one_term_detail(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/glossary/loss_ratio")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["term_name"] == "Loss Ratio"
+    assert payload["domain"] == "claims"
+
+
+def test_get_lineage_returns_nodes_and_edges(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/lineage")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["nodes"]) == 3
+    assert len(payload["edges"]) == 2
+    edge_ids = {edge["edge_id"] for edge in payload["edges"]}
+    assert edge_ids == {
+        "raw.contracts->raw.claims",
+        "raw.claims->reporting.loss_ratios",
+    }
+
+
+def test_search_returns_matching_datasets_ordered_by_relevance(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/search", params={"q": "claims"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [dataset["dataset_id"] for dataset in payload] == ["claims"]
+    assert payload[0]["search_score"] >= 150
+    assert payload[0]["open_incident_count"] == 1
+
+
+def test_search_can_match_owner_team_metadata(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/search", params={"q": "underwriting-platform"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [dataset["dataset_id"] for dataset in payload] == ["contracts"]
+
+
+def test_get_glossary_term_returns_404_for_unknown_term(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/glossary/missing-term")
+
+    assert response.status_code == 404
+    assert "was not found" in response.json()["detail"]
+
+
 def build_seeded_api_app(tmp_path: Path) -> tuple[object, Metastore, dict[str, str]]:
     store = Metastore(tmp_path / "metastore.duckdb")
     seeded = seed_api_store(store)
@@ -433,6 +508,50 @@ def seed_api_store(store: Metastore) -> dict[str, str]:
         """,
         [date(2025, 1, 2), resolved_incident_id],
     )
+    _insert_glossary_term(
+        store=store,
+        term_id="claim_amount",
+        term_name="Claim Amount",
+        domain="claims",
+        definition="Monetary amount booked on a claim.",
+        owner="governance.ops@example.com",
+        used_in=[{"dataset": "claims", "column": "claim_amount_eur"}],
+    )
+    _insert_glossary_term(
+        store=store,
+        term_id="loss_ratio",
+        term_name="Loss Ratio",
+        domain="claims",
+        definition="Ratio of claim amount to premium.",
+        owner="governance.ops@example.com",
+        used_in=[{"dataset": "claims", "column": "loss_ratio"}],
+    )
+    _insert_lineage_edge(
+        store=store,
+        edge_id="raw.contracts->raw.claims",
+        from_node_id="raw.contracts",
+        from_label="Raw Contracts",
+        from_layer="raw",
+        from_dataset_id="contracts",
+        to_node_id="raw.claims",
+        to_label="Raw Claims",
+        to_layer="raw",
+        to_dataset_id="claims",
+        transformation="Contract context attached to claims.",
+    )
+    _insert_lineage_edge(
+        store=store,
+        edge_id="raw.claims->reporting.loss_ratios",
+        from_node_id="raw.claims",
+        from_label="Raw Claims",
+        from_layer="raw",
+        from_dataset_id="claims",
+        to_node_id="reporting.loss_ratios",
+        to_label="Reporting Loss Ratios",
+        to_layer="reporting",
+        to_dataset_id="claims",
+        transformation="Aggregated profitability reporting.",
+    )
     return {
         "open_incident_id": open_incident_id,
         "resolved_incident_id": resolved_incident_id,
@@ -481,5 +600,87 @@ def _insert_column(
             json.dumps(sample_values),
             pii_flag,
             datetime(2025, 1, 2, 9, 0, tzinfo=timezone.utc),
+        ],
+    )
+
+
+def _insert_glossary_term(
+    store: Metastore,
+    term_id: str,
+    term_name: str,
+    domain: str,
+    definition: str,
+    owner: str,
+    used_in: list[dict[str, str]],
+) -> None:
+    store.connect().execute(
+        """
+        INSERT INTO glossary_terms (
+            term_id,
+            term_name,
+            domain,
+            definition,
+            owner,
+            used_in,
+            created_at,
+            updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            term_id,
+            term_name,
+            domain,
+            definition,
+            owner,
+            json.dumps(used_in),
+            datetime(2025, 1, 2, 10, 0, tzinfo=timezone.utc),
+            datetime(2025, 1, 2, 10, 0, tzinfo=timezone.utc),
+        ],
+    )
+
+
+def _insert_lineage_edge(
+    store: Metastore,
+    edge_id: str,
+    from_node_id: str,
+    from_label: str,
+    from_layer: str,
+    from_dataset_id: str | None,
+    to_node_id: str,
+    to_label: str,
+    to_layer: str,
+    to_dataset_id: str | None,
+    transformation: str,
+) -> None:
+    store.connect().execute(
+        """
+        INSERT INTO lineage_edges (
+            edge_id,
+            from_node_id,
+            from_label,
+            from_layer,
+            from_dataset_id,
+            to_node_id,
+            to_label,
+            to_layer,
+            to_dataset_id,
+            transformation,
+            created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            edge_id,
+            from_node_id,
+            from_label,
+            from_layer,
+            from_dataset_id,
+            to_node_id,
+            to_label,
+            to_layer,
+            to_dataset_id,
+            transformation,
+            datetime(2025, 1, 2, 11, 0, tzinfo=timezone.utc),
         ],
     )

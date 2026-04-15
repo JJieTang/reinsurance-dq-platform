@@ -480,6 +480,190 @@ class Metastore:
             return None
         return row[0]
 
+    def list_glossary_terms(self) -> list[dict[str, Any]]:
+        """Return all glossary terms with their dataset-column usage links."""
+        rows = self.connect().execute(
+            """
+            SELECT term_id,
+                   term_name,
+                   domain,
+                   definition,
+                   owner,
+                   used_in,
+                   created_at,
+                   updated_at
+            FROM glossary_terms
+            ORDER BY domain, term_name, term_id
+            """
+        ).fetchall()
+        return [
+            {
+                "term_id": row[0],
+                "term_name": row[1],
+                "domain": row[2],
+                "definition": row[3],
+                "owner": row[4],
+                "used_in": json.loads(row[5]) if row[5] else [],
+                "created_at": row[6],
+                "updated_at": row[7],
+            }
+            for row in rows
+        ]
+
+    def get_glossary_term(self, term_id: str) -> dict[str, Any] | None:
+        """Return one glossary term by identifier."""
+        row = self.connect().execute(
+            """
+            SELECT term_id,
+                   term_name,
+                   domain,
+                   definition,
+                   owner,
+                   used_in,
+                   created_at,
+                   updated_at
+            FROM glossary_terms
+            WHERE term_id = ?
+            """,
+            [term_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "term_id": row[0],
+            "term_name": row[1],
+            "domain": row[2],
+            "definition": row[3],
+            "owner": row[4],
+            "used_in": json.loads(row[5]) if row[5] else [],
+            "created_at": row[6],
+            "updated_at": row[7],
+        }
+
+    def get_lineage_graph(self) -> dict[str, list[dict[str, Any]]]:
+        """Return lineage nodes and edges assembled from the lineage edge table."""
+        rows = self.connect().execute(
+            """
+            SELECT edge_id,
+                   from_node_id,
+                   from_label,
+                   from_layer,
+                   from_dataset_id,
+                   to_node_id,
+                   to_label,
+                   to_layer,
+                   to_dataset_id,
+                   transformation
+            FROM lineage_edges
+            ORDER BY edge_id
+            """
+        ).fetchall()
+
+        nodes_by_id: dict[str, dict[str, Any]] = {}
+        edges: list[dict[str, Any]] = []
+        for row in rows:
+            from_node = {
+                "node_id": row[1],
+                "label": row[2],
+                "layer": row[3],
+                "dataset_id": row[4],
+            }
+            to_node = {
+                "node_id": row[5],
+                "label": row[6],
+                "layer": row[7],
+                "dataset_id": row[8],
+            }
+            nodes_by_id[from_node["node_id"]] = from_node
+            nodes_by_id[to_node["node_id"]] = to_node
+            edges.append(
+                {
+                    "edge_id": row[0],
+                    "from_node_id": row[1],
+                    "to_node_id": row[5],
+                    "transformation": row[9],
+                }
+            )
+
+        nodes = sorted(nodes_by_id.values(), key=lambda node: node["node_id"])
+        return {"nodes": nodes, "edges": edges}
+
+    def search_datasets(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Search datasets using the denormalized search document column."""
+        normalized_query = query.strip().lower()
+        if not normalized_query:
+            return []
+
+        like_pattern = f"%{normalized_query}%"
+        rows = self.connect().execute(
+            """
+            SELECT datasets.dataset_id,
+                   datasets.dataset_name,
+                   datasets.domain,
+                   datasets.tier,
+                   datasets.sensitivity,
+                   datasets.owner_team,
+                   datasets.business_owner,
+                   datasets.data_steward,
+                   datasets.sla_freshness_hours,
+                   datasets.description,
+                   datasets.source_path,
+                   datasets.current_schema_hash,
+                   datasets.certification,
+                   datasets.glossary_coverage,
+                   COALESCE(incident_counts.open_incident_count, 0) AS open_incident_count,
+                   CASE
+                       WHEN lower(datasets.dataset_id) = ? THEN 300
+                       WHEN lower(datasets.dataset_name) = ? THEN 250
+                       WHEN lower(datasets.dataset_id) LIKE ? THEN 200
+                       WHEN lower(datasets.dataset_name) LIKE ? THEN 150
+                       WHEN lower(datasets.search_document) LIKE ? THEN 100
+                       ELSE 0
+                   END AS search_score
+            FROM datasets
+            LEFT JOIN (
+                SELECT dataset_id, COUNT(*) AS open_incident_count
+                FROM incidents
+                WHERE status = 'open'
+                GROUP BY dataset_id
+            ) AS incident_counts
+              ON datasets.dataset_id = incident_counts.dataset_id
+            WHERE lower(datasets.search_document) LIKE ?
+            ORDER BY search_score DESC, datasets.dataset_name, datasets.dataset_id
+            LIMIT ?
+            """,
+            [
+                normalized_query,
+                normalized_query,
+                like_pattern,
+                like_pattern,
+                like_pattern,
+                like_pattern,
+                limit,
+            ],
+        ).fetchall()
+        return [
+            {
+                "dataset_id": row[0],
+                "dataset_name": row[1],
+                "domain": row[2],
+                "tier": row[3],
+                "sensitivity": row[4],
+                "owner_team": row[5],
+                "business_owner": row[6],
+                "data_steward": row[7],
+                "sla_freshness_hours": row[8],
+                "description": row[9],
+                "source_path": row[10],
+                "current_schema_hash": row[11],
+                "certification": row[12],
+                "glossary_coverage": row[13],
+                "open_incident_count": row[14],
+                "search_score": row[15],
+            }
+            for row in rows
+        ]
+
     def update_dataset_runtime_metadata(
         self,
         dataset_id: str,

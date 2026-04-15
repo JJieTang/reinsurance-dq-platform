@@ -11,11 +11,16 @@ from api.models import (
     DatasetRunResponse,
     DatasetSummaryResponse,
     DatasetTrendResponse,
+    GlossaryTermResponse,
     HealthResponse,
     IncidentResponse,
     IncidentUpdateRequest,
+    LineageEdgeResponse,
+    LineageNodeResponse,
+    LineageResponse,
     RuleTrendPointResponse,
     RuleTrendSeriesResponse,
+    SearchResultResponse,
 )
 from src.metastore import Metastore
 
@@ -195,6 +200,63 @@ def create_app(store: Metastore | None = None) -> FastAPI:
                 detail=f"Incident '{incident_id}' was not found.",
             )
         return IncidentResponse.model_validate(updated_incident)
+
+    @app.get("/glossary", response_model=list[GlossaryTermResponse], tags=["glossary"])
+    def list_glossary_terms(
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[GlossaryTermResponse]:
+        """Return all glossary terms for business metadata exploration."""
+        return [
+            GlossaryTermResponse.model_validate(record)
+            for record in metastore.list_glossary_terms()
+        ]
+
+    @app.get(
+        "/glossary/{term_id}",
+        response_model=GlossaryTermResponse,
+        tags=["glossary"],
+    )
+    def get_glossary_term(
+        term_id: str,
+        metastore: Metastore = Depends(get_metastore),
+    ) -> GlossaryTermResponse:
+        """Return one glossary term and all dataset-column usages."""
+        term = metastore.get_glossary_term(term_id)
+        if term is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Glossary term '{term_id}' was not found.",
+            )
+        return GlossaryTermResponse.model_validate(term)
+
+    @app.get("/lineage", response_model=LineageResponse, tags=["lineage"])
+    def get_lineage(
+        metastore: Metastore = Depends(get_metastore),
+    ) -> LineageResponse:
+        """Return the lineage graph as nodes plus edges."""
+        graph = metastore.get_lineage_graph()
+        return LineageResponse(
+            nodes=[
+                LineageNodeResponse.model_validate(node)
+                for node in graph["nodes"]
+            ],
+            edges=[
+                LineageEdgeResponse.model_validate(edge)
+                for edge in graph["edges"]
+            ],
+        )
+
+    @app.get("/search", response_model=list[SearchResultResponse], tags=["search"])
+    def search_datasets(
+        q: str = Query(..., min_length=1),
+        limit: int = Query(default=20, ge=1, le=100),
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[SearchResultResponse]:
+        """Search datasets using the denormalized DuckDB metastore search document."""
+        return [
+            SearchResultResponse.model_validate(record)
+            for record in metastore.search_datasets(query=q, limit=limit)
+        ]
 
     return app
 

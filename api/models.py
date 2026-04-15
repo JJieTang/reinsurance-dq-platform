@@ -156,3 +156,54 @@ class IncidentUpdateRequest(BaseModel):
     status: IncidentStatus | None = None
     assigned_to: str | None = None
     notes: str | None = None
+
+
+class GlossaryUsageResponse(BaseModel):
+    """One dataset-column location where a business term is used."""
+
+    dataset: str
+    column: str
+
+
+class GlossaryTermResponse(BaseModel):
+    """Glossary term payload for list and detail views."""
+
+    term_id: str
+    term_name: str
+    domain: str
+    definition: str
+    owner: str
+    used_in: list[GlossaryUsageResponse] = Field(default_factory=list)
+    created_at: datetime
+    updated_at: datetime
+
+
+class LineageNodeResponse(BaseModel):
+    """One lineage graph node."""
+
+    node_id: str
+    label: str
+    layer: str
+    dataset_id: str | None = None
+
+
+class LineageEdgeResponse(BaseModel):
+    """One lineage graph edge."""
+
+    edge_id: str
+    from_node_id: str
+    to_node_id: str
+    transformation: str | None = None
+
+
+class LineageResponse(BaseModel):
+    """Lineage graph payload returned to the UI."""
+
+    nodes: list[LineageNodeResponse] = Field(default_factory=list)
+    edges: list[LineageEdgeResponse] = Field(default_factory=list)
+
+
+class SearchResultResponse(DatasetSummaryResponse):
+    """Dataset search result with a lightweight relevance score."""
+
+    search_score: int

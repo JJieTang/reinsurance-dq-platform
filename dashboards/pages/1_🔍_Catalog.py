@@ -13,6 +13,7 @@ from dashboards.api_client import (
     get_datasets,
     search_datasets,
 )
+from dashboards.ui_support import render_empty_state
 
 
 st.set_page_config(page_title="Catalog | Reinsurance DQ Platform", layout="wide")
@@ -44,11 +45,17 @@ def main() -> None:
             )
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("Start the FastAPI service first so the catalog can query metadata.")
+        render_empty_state(
+            "Catalog data is not reachable yet.",
+            "Start the FastAPI service first so the catalog can query dataset metadata.",
+        )
         st.stop()
 
     if not all_datasets:
-        st.info("No datasets are registered yet. Seed the metastore before using the catalog.")
+        render_empty_state(
+            "The catalog is still empty.",
+            "Seed the metastore before using the catalog so search and facets have data to show.",
+        )
         st.stop()
 
     selected_domains = st.sidebar.multiselect(
@@ -90,9 +97,10 @@ def main() -> None:
     )
 
     if not filtered_results:
-        st.warning(
-            "No datasets matched the current search and facet combination. "
-            "Try clearing one filter or using a broader search term."
+        render_empty_state(
+            "No datasets matched this search.",
+            "Try clearing one facet or using a broader keyword so the catalog can widen the match.",
+            tone="warning",
         )
         st.stop()
 

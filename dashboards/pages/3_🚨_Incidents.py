@@ -16,6 +16,7 @@ from dashboards.api_client import (
     get_incidents,
     update_incident,
 )
+from dashboards.ui_support import render_empty_state
 
 STATUS_TABS = [
     ("open", "Open"),
@@ -46,7 +47,10 @@ def main() -> None:
             datasets = get_datasets(limit=200)
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("Start the FastAPI service first so the incidents workspace can load.")
+        render_empty_state(
+            "Incident data is not available yet.",
+            "Start the FastAPI service first so the incidents workspace can load open, acknowledged, and resolved issues.",
+        )
         st.stop()
 
     refresh_column, spacer_column = st.columns([1, 5])
@@ -166,7 +170,11 @@ def _render_status_workspace(
 
     st.caption(_build_workspace_summary(status=status, incident_count=len(filtered_incidents)))
     if not filtered_incidents:
-        st.info("No incidents matched the current filters in this tab.")
+        render_empty_state(
+            f"No {status} incidents matched the current filters.",
+            "Try clearing one filter or switching tabs if you want to widen the incident view.",
+            tone="warning" if any([selected_severities, selected_dataset_ids, selected_owner_teams]) else "success",
+        )
         return
 
     trend_cache: dict[str, dict[str, Any]] = {}

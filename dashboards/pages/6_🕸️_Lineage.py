@@ -13,7 +13,7 @@ from dashboards.api_client import (
     get_datasets,
     get_lineage_graph,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS
+from dashboards.ui_support import CERTIFICATION_COLORS, render_empty_state
 
 LAYER_ORDER = ("source", "raw", "curated", "reporting")
 LAYER_X_POSITIONS = {
@@ -57,11 +57,17 @@ def main() -> None:
             lineage_graph = get_lineage_graph()
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("Start the FastAPI service first so the lineage page can load.")
+        render_empty_state(
+            "Lineage data is not available yet.",
+            "Start the FastAPI service first so the lineage page can load nodes and edges.",
+        )
         st.stop()
 
     if not lineage_graph.get("nodes"):
-        st.info("No lineage graph has been seeded yet. Run the metastore seed flow first.")
+        render_empty_state(
+            "No lineage graph has been seeded yet.",
+            "Run the metastore seed flow first so source, raw, curated, and reporting nodes appear.",
+        )
         st.stop()
 
     dataset_lookup = {
@@ -81,6 +87,10 @@ def main() -> None:
         )
     except RuntimeError as exc:
         st.error(str(exc))
+        render_empty_state(
+            "The interactive graph could not be rendered.",
+            "Install project dependencies, including `pyvis`, before opening the lineage page.",
+        )
         st.stop()
     components.html(graph_html, height=760, scrolling=False)
 
@@ -428,7 +438,10 @@ def _render_focus_context(
     """Render upstream and downstream context for the currently focused dataset."""
     focused_dataset = dataset_lookup.get(focused_dataset_id)
     if focused_dataset is None:
-        st.info("The focused dataset was not found in the dataset catalog.")
+        render_empty_state(
+            "The focused dataset was not found in the catalog.",
+            "Choose another dataset from the URL or reseed the metastore so the catalog and lineage graph match.",
+        )
         return
 
     upstream_nodes, downstream_nodes = _collect_neighbor_nodes(
@@ -468,14 +481,20 @@ def _render_focus_context(
     with upstream_column:
         st.markdown("##### Upstream")
         if not upstream_nodes:
-            st.info("No upstream nodes were recorded for this dataset.")
+            render_empty_state(
+                "No upstream nodes were recorded.",
+                "This dataset currently appears at the start of its immediate lineage chain.",
+            )
         else:
             for node in upstream_nodes:
                 _render_neighbor_card(node, dataset_lookup)
     with downstream_column:
         st.markdown("##### Downstream")
         if not downstream_nodes:
-            st.info("No downstream nodes were recorded for this dataset.")
+            render_empty_state(
+                "No downstream nodes were recorded.",
+                "This dataset currently appears at the end of its immediate lineage chain.",
+            )
         else:
             for node in downstream_nodes:
                 _render_neighbor_card(node, dataset_lookup)

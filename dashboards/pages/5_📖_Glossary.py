@@ -13,6 +13,7 @@ from dashboards.api_client import (
     get_datasets,
     get_glossary,
 )
+from dashboards.ui_support import render_empty_state
 
 
 st.set_page_config(page_title="Glossary | Reinsurance DQ Platform", layout="wide")
@@ -45,11 +46,17 @@ def main() -> None:
             datasets = get_datasets(limit=200)
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("Start the FastAPI service first so the glossary can load business metadata.")
+        render_empty_state(
+            "Glossary metadata is not available yet.",
+            "Start the FastAPI service first so the glossary can load business terms and their mappings.",
+        )
         st.stop()
 
     if not glossary_terms:
-        st.info("No glossary terms are registered yet. Seed the metastore before opening this page.")
+        render_empty_state(
+            "No glossary terms are registered yet.",
+            "Seed the metastore before opening this page so business definitions and mappings are available.",
+        )
         st.stop()
 
     selected_domains = st.sidebar.multiselect(
@@ -71,7 +78,11 @@ def main() -> None:
     )
 
     if not filtered_terms:
-        st.warning("No glossary terms matched the current search and domain filter.")
+        render_empty_state(
+            "No glossary terms matched this filter.",
+            "Try a broader search phrase or clear one domain filter to widen the glossary results.",
+            tone="warning",
+        )
         st.stop()
 
     selected_term_id = _resolve_selected_term_id(filtered_terms)
@@ -344,7 +355,10 @@ def _render_term_detail(term_id: str, datasets: list[dict[str, Any]]) -> None:
 
     st.markdown("##### Used In")
     if not usage_rows:
-        st.info("This term is not linked to any dataset columns yet.")
+        render_empty_state(
+            "This term is not linked to any dataset columns yet.",
+            "The definition exists, but no dataset-column mapping has been seeded for it yet.",
+        )
         return
 
     for usage in usage_rows:

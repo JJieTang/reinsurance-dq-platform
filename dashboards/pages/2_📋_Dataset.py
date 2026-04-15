@@ -18,7 +18,7 @@ from dashboards.api_client import (
     get_lineage_graph,
     update_incident,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo
+from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo, render_empty_state
 
 TAB_LABELS = [
     "Overview",
@@ -50,11 +50,17 @@ def main() -> None:
             datasets = get_datasets(limit=200)
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("Start the FastAPI service first so the dataset page can load metadata.")
+        render_empty_state(
+            "Dataset metadata is not available yet.",
+            "Start the FastAPI service first so this page can load dataset metadata and recent runs.",
+        )
         st.stop()
 
     if not datasets:
-        st.info("No datasets are registered yet. Seed the metastore before opening this page.")
+        render_empty_state(
+            "No datasets are registered yet.",
+            "Seed the metastore before opening this page so the explorer has dataset choices.",
+        )
         st.stop()
 
     selected_dataset_id = _resolve_selected_dataset_id(datasets)
@@ -330,13 +336,19 @@ def _render_overview_tab(dataset_detail: dict[str, Any], recent_runs: list[dict[
 
     st.markdown("#### Recent Activity")
     if not recent_runs:
-        st.info("No pipeline runs have been recorded for this dataset yet.")
+        render_empty_state(
+            "No runs have been recorded yet.",
+            "Run the pipeline for this dataset first so the overview can show activity history.",
+        )
     else:
         st.dataframe(_build_runs_dataframe(recent_runs), width="stretch", hide_index=True)
 
     st.markdown("#### Column Preview")
     if not dataset_detail["columns"]:
-        st.info("No column profiles are available yet.")
+        render_empty_state(
+            "No column profiles are available yet.",
+            "Column profiling appears after the pipeline has profiled schema and sample values.",
+        )
     else:
         st.dataframe(
             _build_columns_dataframe(dataset_detail["columns"]),
@@ -349,7 +361,10 @@ def _render_schema_tab(dataset_detail: dict[str, Any]) -> None:
     """Render the full schema and profile table."""
     st.markdown("#### Schema Contract vs Profile")
     if not dataset_detail["columns"]:
-        st.info("No column profiles are available yet.")
+        render_empty_state(
+            "The schema table is still empty.",
+            "Run the pipeline first so contract columns can be compared against profiled columns.",
+        )
         return
 
     st.dataframe(
@@ -363,7 +378,10 @@ def _render_quality_tab(dataset_id: str, recent_runs: list[dict[str, Any]]) -> N
     """Render run history plus drill-down for one selected run."""
     st.markdown("#### Recent Runs")
     if not recent_runs:
-        st.info("No pipeline runs are available yet, so there are no checks to inspect.")
+        render_empty_state(
+            "No runs are available to inspect.",
+            "Once this dataset has at least one pipeline run, you will be able to drill into checks here.",
+        )
         return
 
     st.dataframe(_build_runs_dataframe(recent_runs), width="stretch", hide_index=True)
@@ -395,7 +413,10 @@ def _render_quality_tab(dataset_id: str, recent_runs: list[dict[str, Any]]) -> N
 
     st.markdown("#### Run Check Results")
     if not check_results:
-        st.info("This run has no persisted checks. Failed pipeline runs can end up here.")
+        render_empty_state(
+            "This run has no persisted checks.",
+            "Failed or partial runs can land here before individual rule results are written.",
+        )
         return
 
     st.dataframe(
@@ -409,7 +430,11 @@ def _render_incidents_tab(open_incidents: list[dict[str, Any]]) -> None:
     """Render editable incident cards for the selected dataset."""
     st.markdown("#### Open Incidents")
     if not open_incidents:
-        st.success("No open incidents for this dataset right now.")
+        render_empty_state(
+            "No open incidents for this dataset.",
+            "That means no active rule failures are waiting for attention right now.",
+            tone="success",
+        )
         return
 
     for incident in open_incidents:
@@ -465,7 +490,11 @@ def _render_quarantine_tab(dataset_id: str) -> None:
         return
 
     if not quarantine_rows:
-        st.success("No quarantined rows were recorded for this dataset.")
+        render_empty_state(
+            "No quarantined rows were recorded.",
+            "This dataset has not captured any sample failing rows in the current history window.",
+            tone="success",
+        )
         return
 
     st.dataframe(
@@ -489,13 +518,19 @@ def _render_lineage_tab(dataset_id: str) -> None:
     with upstream_column:
         st.markdown("##### Upstream")
         if upstream_rows.empty:
-            st.info("No immediate upstream lineage was recorded.")
+            render_empty_state(
+                "No immediate upstream lineage was recorded.",
+                "This dataset does not currently have a one-hop upstream dependency in the seeded graph.",
+            )
         else:
             st.dataframe(upstream_rows, width="stretch", hide_index=True)
     with downstream_column:
         st.markdown("##### Downstream")
         if downstream_rows.empty:
-            st.info("No immediate downstream lineage was recorded.")
+            render_empty_state(
+                "No immediate downstream lineage was recorded.",
+                "This dataset does not currently have a one-hop downstream dependency in the seeded graph.",
+            )
         else:
             st.dataframe(downstream_rows, width="stretch", hide_index=True)
 

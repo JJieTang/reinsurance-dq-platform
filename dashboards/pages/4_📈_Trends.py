@@ -15,7 +15,7 @@ from dashboards.api_client import (
     get_dataset_trend,
     get_datasets,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS
+from dashboards.ui_support import CERTIFICATION_COLORS, render_empty_state
 
 DEFAULT_SLO_TARGET = 0.95
 TREND_WINDOW_DAYS = 10
@@ -46,11 +46,17 @@ def main() -> None:
             datasets = get_datasets(limit=200)
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("Start the FastAPI service first so the trends page can load.")
+        render_empty_state(
+            "Trend data is not available yet.",
+            "Start the FastAPI service first so this page can read dataset trend history.",
+        )
         st.stop()
 
     if not datasets:
-        st.info("No datasets are registered yet. Seed the metastore before opening trends.")
+        render_empty_state(
+            "There are no datasets to trend yet.",
+            "Seed the metastore before opening trends so the page has datasets and run history.",
+        )
         st.stop()
 
     selected_dataset_id = _resolve_selected_dataset_id(datasets)
@@ -79,7 +85,10 @@ def main() -> None:
 
     daily_frame = _build_daily_pass_rate_frame(recent_runs)
     if daily_frame.empty and not dataset_trend.get("series"):
-        st.info("No trend data is available for this dataset yet.")
+        render_empty_state(
+            "No trend data is available for this dataset yet.",
+            "Run the pipeline for this dataset across business dates so the trend story can appear here.",
+        )
         st.stop()
 
     summary_columns = st.columns(4)
@@ -111,7 +120,10 @@ def main() -> None:
         "rule-level SLO targets."
     )
     if daily_frame.empty:
-        st.info("No run-level pass-rate history is available for this dataset yet.")
+        render_empty_state(
+            "No run-level pass-rate history is available yet.",
+            "Once runs are recorded, the daily pass-rate chart will appear here.",
+        )
     else:
         st.plotly_chart(
             _build_daily_pass_rate_figure(daily_frame),
@@ -125,12 +137,19 @@ def main() -> None:
         for sentence in storyline:
             st.write(f"- {sentence}")
     else:
-        st.success("Every tracked rule stayed at or above the target in this window.")
+        render_empty_state(
+            "Every tracked rule stayed at or above the target.",
+            "The selected time window did not show any rule falling below the prototype SLO threshold.",
+            tone="success",
+        )
 
     st.markdown("#### Rule-Level Trend Stack")
     sorted_series = _sort_rule_series(dataset_trend.get("series", []))
     if not sorted_series:
-        st.info("No rule-level trend points are available yet.")
+        render_empty_state(
+            "No rule-level trend points are available yet.",
+            "Rule mini-charts appear after the API has persisted check history for this dataset.",
+        )
         return
 
     for series in sorted_series:

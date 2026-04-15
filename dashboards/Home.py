@@ -14,7 +14,7 @@ from dashboards.api_client import (
     get_datasets,
     get_incidents,
 )
-from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo
+from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo, render_empty_state
 
 DOMAIN_ORDER = {
     "underwriting": 0,
@@ -47,11 +47,19 @@ def main() -> None:
             }
     except APIClientError as exc:
         st.error(str(exc))
-        st.info("The homepage needs the FastAPI service and metastore data to be available.")
+        render_empty_state(
+            "Homepage data is not available yet.",
+            "Start the FastAPI service and make sure the metastore has been seeded before "
+            "opening the operational snapshot.",
+        )
         st.stop()
 
     if not datasets:
-        st.info("No datasets are registered yet. Run the seed and backfill flow first.")
+        render_empty_state(
+            "No datasets are registered yet.",
+            "Run the seed and backfill flow first so the homepage has inventory, runs, and "
+            "incident counts to summarize.",
+        )
         st.stop()
 
     anchor_business_date = _compute_anchor_business_date(runs_by_dataset)

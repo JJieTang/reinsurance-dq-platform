@@ -1,0 +1,107 @@
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
+
+DEFAULT_API_BASE_URL = "http://127.0.0.1:8000"
+
+
+class APIClientError(RuntimeError):
+    """Raised when the Streamlit UI cannot read a JSON payload from the API."""
+
+
+def get_api_base_url() -> str:
+    """Resolve the backend base URL from Streamlit secrets or the local dev default."""
+    env_url = os.getenv("INSURANCE_DQ_API_URL")
+    if env_url:
+        return env_url.rstrip("/")
+
+    try:
+        configured_url = st.secrets["api_base_url"]
+    except (KeyError, FileNotFoundError, StreamlitSecretNotFoundError):
+        configured_url = None
+
+    if configured_url:
+        return str(configured_url).rstrip("/")
+    return DEFAULT_API_BASE_URL
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_datasets(limit: int = 100) -> list[dict[str, Any]]:
+    """Return dataset summary rows for catalog and homepage views."""
+    payload = _get_json("/datasets", {"limit": limit})
+    return _expect_list(payload, "datasets")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_dataset_runs(dataset_id: str, limit: int = 30) -> list[dict[str, Any]]:
+    """Return recent runs for a dataset so pages can render freshness and SLO widgets."""
+    payload = _get_json(f"/datasets/{dataset_id}/runs", {"limit": limit})
+    return _expect_list(payload, f"runs for dataset '{dataset_id}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_incidents(
+    *,
+    status: str = "open",
+    dataset_id: str | None = None,
+    severity: str | None = None,
+    owner_team: str | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Return incidents with optional filters for operational pages."""
+    params = {
+        "status": status,
+        "limit": limit,
+    }
+    if dataset_id:
+        params["dataset_id"] = dataset_id
+    if severity:
+        params["severity"] = severity
+    if owner_team:
+        params["owner_team"] = owner_team
+
+    payload = _get_json("/incidents", params)
+    return _expect_list(payload, "incidents")
+
+
+def clear_dashboard_caches() -> None:
+    """Force Streamlit to refetch cached backend payloads."""
+    st.cache_data.clear()
+
+
+def _get_json(path: str, params: dict[str, Any] | None = None) -> Any:
+    """Issue a GET request and decode the JSON response."""
+    query = urlencode(params or {})
+    url = f"{get_api_base_url()}{path}"
+    if query:
+        url = f"{url}?{query}"
+
+    request = Request(url, headers={"Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        response_body = exc.read().decode("utf-8", errors="replace")
+        raise APIClientError(
+            f"API request failed with status {exc.code} for {path}: {response_body}"
+        ) from exc
+    except URLError as exc:
+        raise APIClientError(
+            "Could not reach the FastAPI service. Start it with "
+            "`uvicorn api.main:app --reload` or set `INSURANCE_DQ_API_URL`."
+        ) from exc
+
+
+def _expect_list(payload: Any, resource_name: str) -> list[dict[str, Any]]:
+    """Validate that an endpoint returned the list shape the UI expects."""
+    if not isinstance(payload, list):
+        raise APIClientError(f"Expected {resource_name} payload to be a JSON list.")
+    return payload

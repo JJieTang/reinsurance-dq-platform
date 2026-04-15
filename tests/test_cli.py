@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pytest
 from typer.testing import CliRunner
 
 from src import cli
@@ -41,6 +42,11 @@ def test_iter_business_dates_is_inclusive() -> None:
     dates = list(cli.iter_business_dates(date(2025, 1, 1), date(2025, 1, 3)))
 
     assert dates == [date(2025, 1, 1), date(2025, 1, 2), date(2025, 1, 3)]
+
+
+def test_parse_business_date_rejects_invalid_format() -> None:
+    with pytest.raises(cli.typer.BadParameter, match="expected YYYY-MM-DD date"):
+        cli.parse_business_date("2025/01/01")
 
 
 def test_run_command_invokes_pipeline_once(monkeypatch: Any, tmp_path: Path) -> None:
@@ -166,6 +172,24 @@ def test_backfill_reuses_one_spark_session(monkeypatch: Any, tmp_path: Path) -> 
     assert created_stores[0].close_calls == 1
     assert fake_spark.stop_calls == 1
     assert "Backfill complete for 2025-01-01 to 2025-01-03 (3 day(s), 6 dataset run(s))." in result.stdout
+
+
+def test_backfill_rejects_reversed_date_window(tmp_path: Path) -> None:
+    result = runner.invoke(
+        cli.app,
+        [
+            "backfill",
+            "--from",
+            "2025-01-03",
+            "--to",
+            "2025-01-01",
+            "--db-path",
+            str(tmp_path / "metastore.duckdb"),
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert isinstance(result.exception, SystemExit)
 
 
 def test_seed_command_uses_shared_seeder(monkeypatch: Any, tmp_path: Path) -> None:

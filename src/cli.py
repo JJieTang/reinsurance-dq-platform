@@ -165,7 +165,10 @@ def backfill(
     """Run the pipeline for every date in an inclusive window using one Spark session."""
     start_date = parse_business_date(from_)
     end_date = parse_business_date(to)
-    business_dates = list(iter_business_dates(start_date, end_date))
+    try:
+        business_dates = list(iter_business_dates(start_date, end_date))
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--to") from exc
 
     with pipeline_runtime(db_path) as (spark, store):
         total_dataset_runs = 0

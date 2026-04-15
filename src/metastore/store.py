@@ -273,6 +273,7 @@ class Metastore:
                    assigned_team,
                    assigned_to,
                    opened_at,
+                   last_seen_date,
                    resolved_at,
                    updated_at
             FROM incidents
@@ -295,11 +296,182 @@ class Metastore:
                 "assigned_team": row[6],
                 "assigned_to": row[7],
                 "opened_at": row[8],
-                "resolved_at": row[9],
-                "updated_at": row[10],
+                "last_seen_date": row[9],
+                "resolved_at": row[10],
+                "updated_at": row[11],
             }
             for row in rows
         ]
+
+    def get_dataset_owner_team(self, dataset_id: str) -> str | None:
+        """Return the dataset owner team if the dataset is known in the metastore."""
+        row = self.connect().execute(
+            """
+            SELECT owner_team
+            FROM datasets
+            WHERE dataset_id = ?
+            """,
+            [dataset_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return row[0]
+
+    def get_open_incident(self, dataset_id: str, rule_id: str) -> dict[str, Any] | None:
+        """Return the current open incident for a dataset-rule pair, if one exists."""
+        row = self.connect().execute(
+            """
+            SELECT incident_id,
+                   dataset_id,
+                   rule_id,
+                   status,
+                   severity,
+                   title,
+                   description,
+                   assigned_team,
+                   assigned_to,
+                   notes,
+                   first_seen_run_id,
+                   last_seen_run_id,
+                   opened_at,
+                   last_seen_date,
+                   resolved_at,
+                   updated_at
+            FROM incidents
+            WHERE dataset_id = ?
+              AND rule_id = ?
+              AND status = 'open'
+            ORDER BY opened_at DESC, updated_at DESC, incident_id DESC
+            LIMIT 1
+            """,
+            [dataset_id, rule_id],
+        ).fetchone()
+        if row is None:
+            return None
+
+        return {
+            "incident_id": row[0],
+            "dataset_id": row[1],
+            "rule_id": row[2],
+            "status": row[3],
+            "severity": row[4],
+            "title": row[5],
+            "description": row[6],
+            "assigned_team": row[7],
+            "assigned_to": row[8],
+            "notes": row[9],
+            "first_seen_run_id": row[10],
+            "last_seen_run_id": row[11],
+            "opened_at": row[12],
+            "last_seen_date": row[13],
+            "resolved_at": row[14],
+            "updated_at": row[15],
+        }
+
+    def create_incident(
+        self,
+        dataset_id: str,
+        rule_id: str,
+        severity: str,
+        title: str,
+        description: str | None,
+        first_seen_run_id: str,
+        last_seen_run_id: str,
+        opened_at: date,
+        last_seen_date: date,
+        assigned_team: str | None = None,
+    ) -> str:
+        """Insert a new open incident and return its identifier."""
+        incident_id = f"inc-{uuid4().hex[:12]}"
+        self.connect().execute(
+            """
+            INSERT INTO incidents (
+                incident_id,
+                dataset_id,
+                rule_id,
+                status,
+                severity,
+                title,
+                description,
+                assigned_team,
+                first_seen_run_id,
+                last_seen_run_id,
+                opened_at,
+                last_seen_date,
+                resolved_at,
+                updated_at
+            )
+            VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+            """,
+            [
+                incident_id,
+                dataset_id,
+                rule_id,
+                severity,
+                title,
+                description,
+                assigned_team,
+                first_seen_run_id,
+                last_seen_run_id,
+                opened_at,
+                last_seen_date,
+                _utc_now(),
+            ],
+        )
+        return incident_id
+
+    def update_incident_last_seen(
+        self,
+        incident_id: str,
+        *,
+        severity: str,
+        title: str,
+        description: str | None,
+        assigned_team: str | None,
+        last_seen_run_id: str,
+        last_seen_date: date,
+    ) -> None:
+        """Refresh an open incident with the latest failing run details."""
+        self.connect().execute(
+            """
+            UPDATE incidents
+            SET severity = ?,
+                title = ?,
+                description = ?,
+                assigned_team = COALESCE(?, assigned_team),
+                last_seen_run_id = ?,
+                last_seen_date = ?,
+                updated_at = ?
+            WHERE incident_id = ?
+            """,
+            [
+                severity,
+                title,
+                description,
+                assigned_team,
+                last_seen_run_id,
+                last_seen_date,
+                _utc_now(),
+                incident_id,
+            ],
+        )
+
+    def resolve_incident(
+        self,
+        incident_id: str,
+        resolved_at: date,
+    ) -> None:
+        """Close an open incident without changing its first-seen metadata."""
+        self.connect().execute(
+            """
+            UPDATE incidents
+            SET status = 'resolved',
+                resolved_at = ?,
+                updated_at = ?
+            WHERE incident_id = ?
+            """,
+            [resolved_at, _utc_now(), incident_id],
+        )
 
     def record_check(
         self,

@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS incidents (
     first_seen_run_id TEXT NOT NULL,
     last_seen_run_id TEXT NOT NULL,
     opened_at DATE NOT NULL,
+    last_seen_date DATE NOT NULL,
     resolved_at DATE,
     updated_at TIMESTAMP NOT NULL
 );

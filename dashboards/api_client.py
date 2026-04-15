@@ -65,6 +65,13 @@ def get_dataset_checks(dataset_id: str, run_id: str) -> list[dict[str, Any]]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def get_dataset_trend(dataset_id: str, days: int = 30) -> dict[str, Any]:
+    """Return rule-level pass-rate trend data for one dataset."""
+    payload = _get_json(f"/datasets/{dataset_id}/trend", {"days": days})
+    return _expect_object(payload, f"trend for dataset '{dataset_id}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
     """Return search-ranked dataset results for catalog exploration."""
     payload = _get_json("/search", {"q": query, "limit": limit})

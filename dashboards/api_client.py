@@ -48,6 +48,13 @@ def get_dataset_runs(dataset_id: str, limit: int = 30) -> list[dict[str, Any]]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
+    """Return search-ranked dataset results for catalog exploration."""
+    payload = _get_json("/search", {"q": query, "limit": limit})
+    return _expect_list(payload, f"search results for query '{query}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def get_incidents(
     *,
     status: str = "open",

@@ -340,6 +340,28 @@ def test_get_dataset_quarantine_returns_decoded_row_payloads(tmp_path: Path) -> 
     assert payload[1]["row_payload"]["contract_id"] is None
 
 
+def test_get_dataset_quarantine_returns_empty_list_when_dataset_has_no_samples(
+    tmp_path: Path,
+) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/datasets/contracts/quarantine")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_get_dataset_quarantine_returns_404_for_unknown_dataset(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/datasets/missing/quarantine")
+
+    assert response.status_code == 404
+    assert "Dataset 'missing' was not found." == response.json()["detail"]
+
+
 def test_search_returns_matching_datasets_ordered_by_relevance(tmp_path: Path) -> None:
     app, _store, _seeded = build_seeded_api_app(tmp_path)
 
@@ -361,6 +383,15 @@ def test_search_can_match_owner_team_metadata(tmp_path: Path) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert [dataset["dataset_id"] for dataset in payload] == ["contracts"]
+
+
+def test_search_rejects_blank_query_string(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/search", params={"q": ""})
+
+    assert response.status_code == 422
 
 
 def test_get_glossary_term_returns_404_for_unknown_term(tmp_path: Path) -> None:

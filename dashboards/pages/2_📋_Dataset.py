@@ -10,9 +10,12 @@ import streamlit as st
 from dashboards.api_client import (
     APIClientError,
     clear_dashboard_caches,
+    get_dataset_checks,
     get_dataset_detail,
+    get_incidents,
     get_dataset_runs,
     get_datasets,
+    update_incident,
 )
 
 TAB_LABELS = [
@@ -75,6 +78,11 @@ def main() -> None:
         with st.spinner("Loading dataset detail and recent runs..."):
             dataset_detail = get_dataset_detail(selected_dataset_id)
             recent_runs = get_dataset_runs(selected_dataset_id, limit=10)
+            open_incidents = get_incidents(
+                status="open",
+                dataset_id=selected_dataset_id,
+                limit=100,
+            )
     except APIClientError as exc:
         st.error(str(exc))
         st.stop()
@@ -92,10 +100,10 @@ def main() -> None:
         st.info("Schema tab lands in the next commit. The column metadata is already available here.")
 
     with quality_tab:
-        st.info("Quality tab lands in the next commit when we wire run-level drill-down.")
+        _render_quality_tab(selected_dataset_id, recent_runs)
 
     with incidents_tab:
-        st.info("Incidents tab lands in the next commit when we add triage actions and notes.")
+        _render_incidents_tab(open_incidents)
 
     with quarantine_tab:
         st.info("Quarantine tab lands after we expose failing-row samples from the backend.")
@@ -344,6 +352,102 @@ def _render_overview_tab(dataset_detail: dict[str, Any], recent_runs: list[dict[
         )
 
 
+def _render_quality_tab(dataset_id: str, recent_runs: list[dict[str, Any]]) -> None:
+    """Render run history plus drill-down for one selected run."""
+    st.markdown("#### Recent Runs")
+    if not recent_runs:
+        st.info("No pipeline runs are available yet, so there are no checks to inspect.")
+        return
+
+    st.dataframe(_build_runs_dataframe(recent_runs), width="stretch", hide_index=True)
+
+    run_options = [run["run_id"] for run in recent_runs]
+    selected_run_id = st.selectbox(
+        "Inspect run",
+        options=run_options,
+        format_func=lambda run_id: _format_run_option(run_id, recent_runs),
+        key=f"quality-run-selector-{dataset_id}",
+    )
+    selected_run = next(run for run in recent_runs if run["run_id"] == selected_run_id)
+
+    try:
+        check_results = get_dataset_checks(dataset_id, selected_run_id)
+    except APIClientError as exc:
+        st.error(str(exc))
+        return
+
+    selected_run_columns = st.columns(4)
+    with selected_run_columns[0]:
+        st.metric("Business Date", str(selected_run["business_date"]))
+    with selected_run_columns[1]:
+        st.metric("Run Status", str(selected_run["status"]).capitalize())
+    with selected_run_columns[2]:
+        st.metric("Pass Rate", _format_percent(selected_run.get("pass_rate")))
+    with selected_run_columns[3]:
+        st.metric("Checks Recorded", len(check_results))
+
+    st.markdown("#### Run Check Results")
+    if not check_results:
+        st.info("This run has no persisted checks. Failed pipeline runs can end up here.")
+        return
+
+    st.dataframe(
+        _build_checks_dataframe(check_results),
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def _render_incidents_tab(open_incidents: list[dict[str, Any]]) -> None:
+    """Render editable incident cards for the selected dataset."""
+    st.markdown("#### Open Incidents")
+    if not open_incidents:
+        st.success("No open incidents for this dataset right now.")
+        return
+
+    for incident in open_incidents:
+        title = (
+            f"{incident['title']} · severity={incident['severity']} · "
+            f"last seen {incident['last_seen_date']}"
+        )
+        with st.expander(title, expanded=False):
+            summary_columns = st.columns(3)
+            with summary_columns[0]:
+                st.metric("Status", str(incident["status"]).capitalize())
+            with summary_columns[1]:
+                st.metric("Assigned Team", str(incident.get("assigned_team") or "unassigned"))
+            with summary_columns[2]:
+                st.metric("Rule", str(incident["rule_id"]))
+
+            if incident.get("description"):
+                st.write(str(incident["description"]))
+
+            current_notes = str(incident.get("notes") or "")
+            notes_key = f"incident-notes-{incident['incident_id']}"
+            notes_value = st.text_area(
+                "Investigation notes",
+                value=current_notes,
+                key=notes_key,
+                height=120,
+            )
+
+            if st.button(
+                "Save notes",
+                key=f"save-incident-{incident['incident_id']}",
+            ):
+                try:
+                    update_incident(
+                        str(incident["incident_id"]),
+                        notes=notes_value,
+                    )
+                except APIClientError as exc:
+                    st.error(str(exc))
+                else:
+                    clear_dashboard_caches()
+                    st.success("Incident notes saved.")
+                    st.rerun()
+
+
 def _build_runs_dataframe(runs: list[dict[str, Any]]) -> pd.DataFrame:
     """Transform recent run payloads into a compact table."""
     return pd.DataFrame(
@@ -377,6 +481,25 @@ def _build_columns_dataframe(columns: list[dict[str, Any]]) -> pd.DataFrame:
     )
 
 
+def _build_checks_dataframe(check_results: list[dict[str, Any]]) -> pd.DataFrame:
+    """Transform check payloads into a drill-down table."""
+    return pd.DataFrame(
+        [
+            {
+                "Rule": check["rule_name"] or check["rule_id"],
+                "Type": check["rule_type"],
+                "Severity": check["severity"],
+                "Column": check.get("column_ref") or "dataset",
+                "Passed": "Yes" if check["passed"] else "No",
+                "Failure Rate": _format_ratio(check.get("failure_rate")),
+                "Failed Rows": check["records_failed"],
+                "Details": check.get("details") or "",
+            }
+            for check in check_results
+        ]
+    )
+
+
 def _compute_30d_slo(runs: list[dict[str, Any]]) -> float | None:
     """Average successful pass rates in the latest 30-day window."""
     eligible_runs = [
@@ -397,6 +520,16 @@ def _compute_30d_slo(runs: list[dict[str, Any]]) -> float | None:
     if not pass_rates:
         return None
     return sum(pass_rates) / len(pass_rates)
+
+
+def _format_run_option(run_id: str, runs: list[dict[str, Any]]) -> str:
+    """Render the run selector label for a given run id."""
+    run_lookup = {str(run["run_id"]): run for run in runs}
+    run = run_lookup[run_id]
+    return (
+        f"{run['business_date']} · {run['status']} · "
+        f"{_format_percent(run.get('pass_rate'))}"
+    )
 
 
 def _format_percent(value: float | None) -> str:

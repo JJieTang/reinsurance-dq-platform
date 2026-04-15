@@ -55,6 +55,16 @@ def get_dataset_detail(dataset_id: str) -> dict[str, Any]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def get_dataset_checks(dataset_id: str, run_id: str) -> list[dict[str, Any]]:
+    """Return all rule results for one dataset run."""
+    payload = _get_json(
+        f"/datasets/{dataset_id}/checks",
+        {"run_id": run_id},
+    )
+    return _expect_list(payload, f"checks for dataset '{dataset_id}' and run '{run_id}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
     """Return search-ranked dataset results for catalog exploration."""
     payload = _get_json("/search", {"q": query, "limit": limit})
@@ -86,6 +96,30 @@ def get_incidents(
     return _expect_list(payload, "incidents")
 
 
+def update_incident(
+    incident_id: str,
+    *,
+    status: str | None = None,
+    assigned_to: str | None = None,
+    notes: str | None = None,
+) -> dict[str, Any]:
+    """Patch one incident and return the updated incident payload."""
+    payload: dict[str, Any] = {}
+    if status is not None:
+        payload["status"] = status
+    if assigned_to is not None:
+        payload["assigned_to"] = assigned_to
+    if notes is not None:
+        payload["notes"] = notes
+
+    response = _request_json(
+        "PATCH",
+        f"/incidents/{incident_id}",
+        json_payload=payload,
+    )
+    return _expect_object(response, f"updated incident '{incident_id}'")
+
+
 def clear_dashboard_caches() -> None:
     """Force Streamlit to refetch cached backend payloads."""
     st.cache_data.clear()
@@ -93,12 +127,34 @@ def clear_dashboard_caches() -> None:
 
 def _get_json(path: str, params: dict[str, Any] | None = None) -> Any:
     """Issue a GET request and decode the JSON response."""
+    return _request_json("GET", path, params=params)
+
+
+def _request_json(
+    method: str,
+    path: str,
+    *,
+    params: dict[str, Any] | None = None,
+    json_payload: dict[str, Any] | None = None,
+) -> Any:
+    """Issue an HTTP request and decode the JSON response."""
     query = urlencode(params or {})
     url = f"{get_api_base_url()}{path}"
     if query:
         url = f"{url}?{query}"
 
-    request = Request(url, headers={"Accept": "application/json"})
+    request_body = None
+    headers = {"Accept": "application/json"}
+    if json_payload is not None:
+        request_body = json.dumps(json_payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+
+    request = Request(
+        url,
+        data=request_body,
+        headers=headers,
+        method=method,
+    )
     try:
         with urlopen(request, timeout=10) as response:
             return json.load(response)

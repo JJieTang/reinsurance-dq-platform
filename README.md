@@ -1,5 +1,8 @@
 # Reinsurance DQ Platform
 
+[![CI](https://github.com/JJieTang/reinsurance-dq-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/JJieTang/reinsurance-dq-platform/actions/workflows/ci.yml)
+[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/release/python-3110/)
+
 PySpark + DuckDB + FastAPI + Streamlit prototype for a reinsurance data quality, catalog, and governance workflow.
 
 ## Day 0 Status

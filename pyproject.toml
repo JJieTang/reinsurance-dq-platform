@@ -40,6 +40,14 @@ target-version = "py311"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.coverage.run]
+branch = true
+source = ["api", "src"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
 [tool.setuptools]
 packages = [
   "src",

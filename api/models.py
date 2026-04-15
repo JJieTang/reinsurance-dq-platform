@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -123,3 +124,35 @@ class DatasetTrendResponse(BaseModel):
     dataset_id: str
     days: int
     series: list[RuleTrendSeriesResponse] = Field(default_factory=list)
+
+
+IncidentStatus = Literal["open", "acknowledged", "resolved"]
+
+
+class IncidentResponse(BaseModel):
+    """Incident payload used by incident workspaces and edit flows."""
+
+    incident_id: str
+    dataset_id: str
+    rule_id: str
+    status: IncidentStatus
+    severity: str
+    title: str
+    description: str | None = None
+    assigned_team: str | None = None
+    assigned_to: str | None = None
+    notes: str | None = None
+    first_seen_run_id: str
+    last_seen_run_id: str
+    opened_at: date
+    last_seen_date: date
+    resolved_at: date | None = None
+    updated_at: datetime
+
+
+class IncidentUpdateRequest(BaseModel):
+    """Partial update payload for triaging one incident."""
+
+    status: IncidentStatus | None = None
+    assigned_to: str | None = None
+    notes: str | None = None

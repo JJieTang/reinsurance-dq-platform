@@ -564,6 +564,9 @@ class Metastore:
     def list_incidents(
         self,
         status: str | None = None,
+        dataset_id: str | None = None,
+        severity: str | None = None,
+        owner_team: str | None = None,
     ) -> list[dict[str, Any]]:
         """Return incident rows as dictionaries for CLI and API consumers."""
         query = """
@@ -573,8 +576,12 @@ class Metastore:
                    status,
                    severity,
                    title,
+                   description,
                    assigned_team,
                    assigned_to,
+                   notes,
+                   first_seen_run_id,
+                   last_seen_run_id,
                    opened_at,
                    last_seen_date,
                    resolved_at,
@@ -582,9 +589,21 @@ class Metastore:
             FROM incidents
         """
         parameters: list[Any] = []
+        filters: list[str] = []
         if status is not None:
-            query += " WHERE status = ?"
+            filters.append("status = ?")
             parameters.append(status)
+        if dataset_id is not None:
+            filters.append("dataset_id = ?")
+            parameters.append(dataset_id)
+        if severity is not None:
+            filters.append("severity = ?")
+            parameters.append(severity)
+        if owner_team is not None:
+            filters.append("assigned_team = ?")
+            parameters.append(owner_team)
+        if filters:
+            query += " WHERE " + " AND ".join(filters)
         query += " ORDER BY updated_at DESC, incident_id"
 
         rows = self.connect().execute(query, parameters).fetchall()
@@ -596,15 +615,111 @@ class Metastore:
                 "status": row[3],
                 "severity": row[4],
                 "title": row[5],
-                "assigned_team": row[6],
-                "assigned_to": row[7],
-                "opened_at": row[8],
-                "last_seen_date": row[9],
-                "resolved_at": row[10],
-                "updated_at": row[11],
+                "description": row[6],
+                "assigned_team": row[7],
+                "assigned_to": row[8],
+                "notes": row[9],
+                "first_seen_run_id": row[10],
+                "last_seen_run_id": row[11],
+                "opened_at": row[12],
+                "last_seen_date": row[13],
+                "resolved_at": row[14],
+                "updated_at": row[15],
             }
             for row in rows
         ]
+
+    def get_incident(self, incident_id: str) -> dict[str, Any] | None:
+        """Return one incident by identifier."""
+        row = self.connect().execute(
+            """
+            SELECT incident_id,
+                   dataset_id,
+                   rule_id,
+                   status,
+                   severity,
+                   title,
+                   description,
+                   assigned_team,
+                   assigned_to,
+                   notes,
+                   first_seen_run_id,
+                   last_seen_run_id,
+                   opened_at,
+                   last_seen_date,
+                   resolved_at,
+                   updated_at
+            FROM incidents
+            WHERE incident_id = ?
+            """,
+            [incident_id],
+        ).fetchone()
+        if row is None:
+            return None
+
+        return {
+            "incident_id": row[0],
+            "dataset_id": row[1],
+            "rule_id": row[2],
+            "status": row[3],
+            "severity": row[4],
+            "title": row[5],
+            "description": row[6],
+            "assigned_team": row[7],
+            "assigned_to": row[8],
+            "notes": row[9],
+            "first_seen_run_id": row[10],
+            "last_seen_run_id": row[11],
+            "opened_at": row[12],
+            "last_seen_date": row[13],
+            "resolved_at": row[14],
+            "updated_at": row[15],
+        }
+
+    def update_incident(
+        self,
+        incident_id: str,
+        *,
+        status: str | None = None,
+        assigned_to: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Apply partial incident updates and return the updated row."""
+        current = self.get_incident(incident_id)
+        if current is None:
+            return None
+
+        next_status = status if status is not None else current["status"]
+        next_assigned_to = assigned_to if assigned_to is not None else current["assigned_to"]
+        next_notes = notes if notes is not None else current["notes"]
+        resolved_at = current["resolved_at"]
+
+        if status is not None:
+            if next_status == "resolved":
+                resolved_at = _utc_now().date()
+            else:
+                resolved_at = None
+
+        self.connect().execute(
+            """
+            UPDATE incidents
+            SET status = ?,
+                assigned_to = ?,
+                notes = ?,
+                resolved_at = ?,
+                updated_at = ?
+            WHERE incident_id = ?
+            """,
+            [
+                next_status,
+                next_assigned_to,
+                next_notes,
+                resolved_at,
+                _utc_now(),
+                incident_id,
+            ],
+        )
+        return self.get_incident(incident_id)
 
     def get_dataset_owner_team(self, dataset_id: str) -> str | None:
         """Return the dataset owner team if the dataset is known in the metastore."""

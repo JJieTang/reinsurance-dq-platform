@@ -153,22 +153,103 @@ def test_get_dataset_checks_returns_404_for_unknown_run(tmp_path: Path) -> None:
     assert "No checks found" in response.json()["detail"]
 
 
+def test_list_incidents_defaults_to_open_only(tmp_path: Path) -> None:
+    app, _store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/incidents")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [incident["incident_id"] for incident in payload] == [seeded["open_incident_id"]]
+    assert payload[0]["status"] == "open"
+    assert payload[0]["dataset_id"] == "claims"
+
+
+def test_list_incidents_supports_status_and_owner_filters(tmp_path: Path) -> None:
+    app, _store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/incidents",
+            params={"status": "resolved", "owner_team": "underwriting-platform"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [incident["incident_id"] for incident in payload] == [seeded["resolved_incident_id"]]
+    assert payload[0]["resolved_at"] == "2025-01-02"
+
+
+def test_patch_incident_updates_triage_fields_without_touching_first_seen(tmp_path: Path) -> None:
+    app, store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.patch(
+            f"/incidents/{seeded['open_incident_id']}",
+            json={
+                "status": "acknowledged",
+                "assigned_to": "zoe.analyst@example.com",
+                "notes": "Watching the null-rate spike with upstream ops.",
+            },
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "acknowledged"
+    assert payload["assigned_to"] == "zoe.analyst@example.com"
+    assert payload["notes"] == "Watching the null-rate spike with upstream ops."
+    assert payload["first_seen_run_id"] == seeded["claims_run_day_1"]
+    assert payload["resolved_at"] is None
+
+    stored = store.get_incident(seeded["open_incident_id"])
+    assert stored is not None
+    assert stored["first_seen_run_id"] == seeded["claims_run_day_1"]
+    assert stored["status"] == "acknowledged"
+
+
+def test_patch_incident_can_resolve_incident(tmp_path: Path) -> None:
+    app, _store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.patch(
+            f"/incidents/{seeded['open_incident_id']}",
+            json={"status": "resolved"},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "resolved"
+    assert payload["resolved_at"] is not None
+
+
+def test_patch_incident_returns_404_for_unknown_id(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.patch("/incidents/inc-missing", json={"status": "resolved"})
+
+    assert response.status_code == 404
+    assert "was not found" in response.json()["detail"]
+
+
 def build_seeded_api_app(tmp_path: Path) -> tuple[object, Metastore, dict[str, str]]:
     store = Metastore(tmp_path / "metastore.duckdb")
-    seed_api_store(store)
+    seeded = seed_api_store(store)
     app = create_app(store=store)
-    run_ids = {
+    identifiers = {
         "claims_run_day_1": "claims-20250101-",
         "claims_run_day_2": "claims-20250102-",
     }
 
     claims_runs = store.list_dataset_runs("claims", limit=2)
-    run_ids["claims_run_day_2"] = claims_runs[0]["run_id"]
-    run_ids["claims_run_day_1"] = claims_runs[1]["run_id"]
-    return app, store, run_ids
+    identifiers["claims_run_day_2"] = claims_runs[0]["run_id"]
+    identifiers["claims_run_day_1"] = claims_runs[1]["run_id"]
+    identifiers.update(seeded)
+    return app, store, identifiers
 
 
-def seed_api_store(store: Metastore) -> None:
+def seed_api_store(store: Metastore) -> dict[str, str]:
     store.bootstrap()
     store.upsert_dataset(
         {
@@ -314,7 +395,7 @@ def seed_api_store(store: Metastore) -> None:
         pass_rate=1.0,
     )
 
-    store.create_incident(
+    open_incident_id = store.create_incident(
         dataset_id="claims",
         rule_id="completeness.loss_ratio",
         severity="warning",
@@ -326,6 +407,36 @@ def seed_api_store(store: Metastore) -> None:
         last_seen_date=date(2025, 1, 2),
         assigned_team="claims-analytics",
     )
+    resolved_incident_id = store.create_incident(
+        dataset_id="contracts",
+        rule_id="volume.contracts",
+        severity="critical",
+        title="Contracts volume anomaly",
+        description="Contract row count dropped below the rolling baseline.",
+        first_seen_run_id=contracts_run_id,
+        last_seen_run_id=contracts_run_id,
+        opened_at=date(2025, 1, 2),
+        last_seen_date=date(2025, 1, 2),
+        assigned_team="underwriting-platform",
+    )
+    store.update_incident(
+        resolved_incident_id,
+        status="resolved",
+        assigned_to="nina.lead@example.com",
+        notes="Upstream batch replayed and counts recovered.",
+    )
+    store.connect().execute(
+        """
+        UPDATE incidents
+        SET resolved_at = ?
+        WHERE incident_id = ?
+        """,
+        [date(2025, 1, 2), resolved_incident_id],
+    )
+    return {
+        "open_incident_id": open_incident_id,
+        "resolved_incident_id": resolved_incident_id,
+    }
 
 
 def _insert_column(

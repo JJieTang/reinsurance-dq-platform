@@ -12,6 +12,8 @@ from api.models import (
     DatasetSummaryResponse,
     DatasetTrendResponse,
     HealthResponse,
+    IncidentResponse,
+    IncidentUpdateRequest,
     RuleTrendPointResponse,
     RuleTrendSeriesResponse,
 )
@@ -150,6 +152,49 @@ def create_app(store: Metastore | None = None) -> FastAPI:
             days=days,
             series=list(series_by_rule.values()),
         )
+
+    @app.get("/incidents", response_model=list[IncidentResponse], tags=["incidents"])
+    def list_incidents(
+        status: str | None = Query(default="open"),
+        dataset_id: str | None = Query(default=None),
+        severity: str | None = Query(default=None),
+        owner_team: str | None = Query(default=None),
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[IncidentResponse]:
+        """List incidents with lightweight filters for operational triage."""
+        return [
+            IncidentResponse.model_validate(record)
+            for record in metastore.list_incidents(
+                status=status,
+                dataset_id=dataset_id,
+                severity=severity,
+                owner_team=owner_team,
+            )
+        ]
+
+    @app.patch(
+        "/incidents/{incident_id}",
+        response_model=IncidentResponse,
+        tags=["incidents"],
+    )
+    def update_incident(
+        incident_id: str,
+        payload: IncidentUpdateRequest,
+        metastore: Metastore = Depends(get_metastore),
+    ) -> IncidentResponse:
+        """Update manual triage fields on an incident without touching its history."""
+        updated_incident = metastore.update_incident(
+            incident_id=incident_id,
+            status=payload.status,
+            assigned_to=payload.assigned_to,
+            notes=payload.notes,
+        )
+        if updated_incident is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Incident '{incident_id}' was not found.",
+            )
+        return IncidentResponse.model_validate(updated_incident)
 
     return app
 

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from src.certification import compute_certification
+from src.dq import DQResult
 from src.metastore import Metastore
 
 
@@ -48,6 +49,51 @@ def add_successful_run(
         status="succeeded",
         row_count=100,
         pass_rate=pass_rate,
+    )
+
+
+def add_failed_run(
+    store: Metastore,
+    *,
+    dataset_id: str,
+    business_date: date,
+) -> None:
+    run_id = store.start_run(dataset_id, business_date)
+    store.finish_run(
+        run_id=run_id,
+        status="failed",
+        error_message="upstream file missing",
+    )
+
+
+def add_check(
+    store: Metastore,
+    *,
+    run_id: str,
+    dataset_id: str,
+    rule_id: str,
+    severity: str,
+    passed: bool,
+    business_date: date,
+) -> None:
+    store.record_check(
+        run_id=run_id,
+        dataset_id=dataset_id,
+        check_result=DQResult(
+            rule_id=rule_id,
+            rule_name=rule_id,
+            rule_type="completeness",
+            severity=severity,
+            column_ref="col",
+            passed=passed,
+            records_checked=100,
+            records_failed=0 if passed else 1,
+            failure_rate=0.0 if passed else 0.01,
+            threshold="demo",
+            details="demo",
+            checked_at=datetime.now(timezone.utc),
+            business_date=business_date,
+        ).as_record(),
     )
 
 
@@ -178,3 +224,75 @@ def test_compute_certification_returns_deprecated_for_high_tier_dataset(
 
     assert certification == "deprecated"
     assert current_certification(store, "legacy_extract") == "deprecated"
+
+
+def test_compute_certification_ignores_warning_failures_in_slo_signal(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    seed_dataset(store, dataset_id="contracts", tier=1, glossary_coverage=1.0)
+    run_id = store.start_run("contracts", date(2025, 1, 10))
+    add_check(
+        store,
+        run_id=run_id,
+        dataset_id="contracts",
+        rule_id="critical.pk",
+        severity="critical",
+        passed=True,
+        business_date=date(2025, 1, 10),
+    )
+    add_check(
+        store,
+        run_id=run_id,
+        dataset_id="contracts",
+        rule_id="warning.enum",
+        severity="warning",
+        passed=False,
+        business_date=date(2025, 1, 10),
+    )
+    store.finish_run(
+        run_id=run_id,
+        status="succeeded",
+        row_count=100,
+        pass_rate=0.5,
+    )
+
+    certification = compute_certification(
+        dataset_id="contracts",
+        store=store,
+        as_of_date=date(2025, 1, 10),
+    )
+
+    assert certification == "gold"
+
+
+def test_compute_certification_counts_failed_runs_against_slo_signal(tmp_path: Path) -> None:
+    store = build_store(tmp_path)
+    seed_dataset(store, dataset_id="contracts", tier=1, glossary_coverage=1.0)
+    run_id = store.start_run("contracts", date(2025, 1, 9))
+    add_check(
+        store,
+        run_id=run_id,
+        dataset_id="contracts",
+        rule_id="critical.pk",
+        severity="critical",
+        passed=True,
+        business_date=date(2025, 1, 9),
+    )
+    store.finish_run(
+        run_id=run_id,
+        status="succeeded",
+        row_count=100,
+        pass_rate=1.0,
+    )
+    add_failed_run(
+        store,
+        dataset_id="contracts",
+        business_date=date(2025, 1, 10),
+    )
+
+    certification = compute_certification(
+        dataset_id="contracts",
+        store=store,
+        as_of_date=date(2025, 1, 10),
+    )
+
+    assert certification == "silver"

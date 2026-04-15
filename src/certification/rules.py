@@ -66,7 +66,7 @@ def compute_certification_signals(
     tier = int(dataset["tier"])
 
     window_start = as_of_date - timedelta(days=29)
-    slo_30d = store.get_average_pass_rate(
+    slo_30d = store.get_average_critical_signal_rate(
         dataset_id=dataset_id,
         start_business_date=window_start,
         end_business_date=as_of_date,

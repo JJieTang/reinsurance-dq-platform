@@ -11,6 +11,7 @@ from pyspark import StorageLevel
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from src.certification import compute_certification
 from src.contracts import DatasetContract, load_all_contracts
 from src.dq import DQEngine, DQResult, profile_dataset
 from src.incidents import IncidentManager
@@ -399,6 +400,11 @@ def persist_dataset_run(
             row_count=row_count,
             schema_hash=schema_hash,
             pass_rate=pass_rate,
+        )
+        compute_certification(
+            dataset_id=dataset_id,
+            store=store,
+            as_of_date=business_date,
         )
 
 

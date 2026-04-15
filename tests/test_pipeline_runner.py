@@ -161,6 +161,7 @@ def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> No
             "data_steward": "steward@example.com",
             "sla_freshness_hours": 24,
             "description": "Claims dataset",
+            "glossary_coverage": 1.0,
         }
     )
     run_id = store.start_run("claims", date(2025, 1, 1))
@@ -223,7 +224,7 @@ def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> No
     ).fetchone()
     dataset_row = store.connect().execute(
         """
-        SELECT source_path, current_schema_hash
+        SELECT source_path, current_schema_hash, certification
         FROM datasets
         WHERE dataset_id = 'claims'
         """
@@ -238,7 +239,7 @@ def test_persist_dataset_run_writes_run_summary_and_checks(tmp_path: Path) -> No
 
     assert run_row == ("succeeded", 10, "abc123", 1.0)
     assert check_row == ("claims", "completeness.claim_id", True)
-    assert dataset_row == ("data/raw/day_1/claims.csv", "abc123")
+    assert dataset_row == ("data/raw/day_1/claims.csv", "abc123", "gold")
     assert column_row == (run_id, 0.0, 10, '["CLM0001", "CLM0002"]', False)
 
 

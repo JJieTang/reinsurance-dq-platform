@@ -687,6 +687,63 @@ class Metastore:
             return None
         return float(row[0])
 
+    def get_average_critical_signal_rate(
+        self,
+        dataset_id: str,
+        start_business_date: date,
+        end_business_date: date,
+    ) -> float | None:
+        """Return the 30d quality signal used for certification.
+
+        Successful runs are scored by their critical-check pass fraction. Failed runs
+        contribute 0.0 so missing data or broken pipelines still count against the SLO.
+        When a successful run has no critical checks, the dataset-level pass rate is used
+        as a conservative fallback.
+        """
+        row = self.connect().execute(
+            """
+            WITH window_runs AS (
+                SELECT run_id, status, pass_rate
+                FROM runs
+                WHERE dataset_id = ?
+                  AND business_date >= ?
+                  AND business_date <= ?
+            ),
+            critical_checks AS (
+                SELECT run_id,
+                       AVG(CASE WHEN passed THEN 1.0 ELSE 0.0 END) AS critical_signal_rate,
+                       COUNT(*) AS critical_check_count
+                FROM checks
+                WHERE dataset_id = ?
+                  AND business_date >= ?
+                  AND business_date <= ?
+                  AND severity = 'critical'
+                GROUP BY run_id
+            )
+            SELECT AVG(
+                CASE
+                    WHEN window_runs.status != 'succeeded' THEN 0.0
+                    WHEN critical_checks.critical_check_count IS NULL
+                        THEN COALESCE(window_runs.pass_rate, 1.0)
+                    ELSE critical_checks.critical_signal_rate
+                END
+            )
+            FROM window_runs
+            LEFT JOIN critical_checks USING (run_id)
+            """,
+            [
+                dataset_id,
+                start_business_date,
+                end_business_date,
+                dataset_id,
+                start_business_date,
+                end_business_date,
+            ],
+        ).fetchone()
+        if row is None or row[0] is None:
+            return None
+        return float(row[0])
+
     def get_latest_successful_run_date(
         self,
         dataset_id: str,

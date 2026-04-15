@@ -1277,6 +1277,41 @@ class Metastore:
                 ],
             )
 
+    def list_quarantine_rows(
+        self,
+        dataset_id: str,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Return recent quarantine rows for one dataset with decoded payloads."""
+        rows = self.connect().execute(
+            """
+            SELECT quarantine_id,
+                   run_id,
+                   dataset_id,
+                   rule_id,
+                   business_date,
+                   captured_at,
+                   row_payload
+            FROM quarantine
+            WHERE dataset_id = ?
+            ORDER BY business_date DESC, captured_at DESC, quarantine_id DESC
+            LIMIT ?
+            """,
+            [dataset_id, limit],
+        ).fetchall()
+        return [
+            {
+                "quarantine_id": row[0],
+                "run_id": row[1],
+                "dataset_id": row[2],
+                "rule_id": row[3],
+                "business_date": row[4],
+                "captured_at": row[5],
+                "row_payload": json.loads(row[6]) if row[6] else {},
+            }
+            for row in rows
+        ]
+
     def get_recent_row_counts(
         self,
         dataset_id: str,

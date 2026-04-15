@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
 from html import escape
 from typing import Any
 
@@ -13,10 +12,13 @@ from dashboards.api_client import (
     get_dataset_checks,
     get_dataset_detail,
     get_incidents,
+    get_dataset_quarantine,
     get_dataset_runs,
     get_datasets,
+    get_lineage_graph,
     update_incident,
 )
+from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo
 
 TAB_LABELS = [
     "Overview",
@@ -26,15 +28,6 @@ TAB_LABELS = [
     "Quarantine",
     "Lineage",
 ]
-
-CERTIFICATION_COLORS = {
-    "gold": "#896400",
-    "silver": "#4f6375",
-    "bronze": "#925b2d",
-    "uncertified": "#943c3c",
-    "deprecated": "#6a3ca0",
-}
-
 
 st.set_page_config(page_title="Dataset | Reinsurance DQ Platform", layout="wide")
 
@@ -97,7 +90,7 @@ def main() -> None:
         _render_overview_tab(dataset_detail, recent_runs)
 
     with schema_tab:
-        st.info("Schema tab lands in the next commit. The column metadata is already available here.")
+        _render_schema_tab(dataset_detail)
 
     with quality_tab:
         _render_quality_tab(selected_dataset_id, recent_runs)
@@ -106,10 +99,10 @@ def main() -> None:
         _render_incidents_tab(open_incidents)
 
     with quarantine_tab:
-        st.info("Quarantine tab lands after we expose failing-row samples from the backend.")
+        _render_quarantine_tab(selected_dataset_id)
 
     with lineage_tab:
-        st.info("Lineage tab lands after we add the mini graph view.")
+        _render_lineage_tab(selected_dataset_id)
 
 
 def _apply_dataset_styles() -> None:
@@ -222,7 +215,7 @@ def _render_dataset_header(dataset_detail: dict[str, Any], recent_runs: list[dic
     """Render the top summary card for one dataset."""
     certification = str(dataset_detail["certification"]).lower()
     badge_color = CERTIFICATION_COLORS.get(certification, "#4f6375")
-    slo_30d = _compute_30d_slo(recent_runs)
+    slo_30d = compute_30d_slo(recent_runs)
     latest_run = recent_runs[0] if recent_runs else None
     latest_run_text = "No runs recorded yet"
     if latest_run is not None:
@@ -352,6 +345,20 @@ def _render_overview_tab(dataset_detail: dict[str, Any], recent_runs: list[dict[
         )
 
 
+def _render_schema_tab(dataset_detail: dict[str, Any]) -> None:
+    """Render the full schema and profile table."""
+    st.markdown("#### Schema Contract vs Profile")
+    if not dataset_detail["columns"]:
+        st.info("No column profiles are available yet.")
+        return
+
+    st.dataframe(
+        _build_schema_dataframe(dataset_detail["columns"]),
+        width="stretch",
+        hide_index=True,
+    )
+
+
 def _render_quality_tab(dataset_id: str, recent_runs: list[dict[str, Any]]) -> None:
     """Render run history plus drill-down for one selected run."""
     st.markdown("#### Recent Runs")
@@ -448,6 +455,51 @@ def _render_incidents_tab(open_incidents: list[dict[str, Any]]) -> None:
                     st.rerun()
 
 
+def _render_quarantine_tab(dataset_id: str) -> None:
+    """Render recent quarantined row samples for the selected dataset."""
+    st.markdown("#### Quarantined Row Samples")
+    try:
+        quarantine_rows = get_dataset_quarantine(dataset_id, limit=50)
+    except APIClientError as exc:
+        st.error(str(exc))
+        return
+
+    if not quarantine_rows:
+        st.success("No quarantined rows were recorded for this dataset.")
+        return
+
+    st.dataframe(
+        _build_quarantine_dataframe(quarantine_rows),
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def _render_lineage_tab(dataset_id: str) -> None:
+    """Render one-hop upstream and downstream lineage for the selected dataset."""
+    st.markdown("#### Immediate Lineage")
+    try:
+        lineage_graph = get_lineage_graph()
+    except APIClientError as exc:
+        st.error(str(exc))
+        return
+
+    upstream_rows, downstream_rows = _build_lineage_tables(dataset_id, lineage_graph)
+    upstream_column, downstream_column = st.columns(2)
+    with upstream_column:
+        st.markdown("##### Upstream")
+        if upstream_rows.empty:
+            st.info("No immediate upstream lineage was recorded.")
+        else:
+            st.dataframe(upstream_rows, width="stretch", hide_index=True)
+    with downstream_column:
+        st.markdown("##### Downstream")
+        if downstream_rows.empty:
+            st.info("No immediate downstream lineage was recorded.")
+        else:
+            st.dataframe(downstream_rows, width="stretch", hide_index=True)
+
+
 def _build_runs_dataframe(runs: list[dict[str, Any]]) -> pd.DataFrame:
     """Transform recent run payloads into a compact table."""
     return pd.DataFrame(
@@ -481,6 +533,34 @@ def _build_columns_dataframe(columns: list[dict[str, Any]]) -> pd.DataFrame:
     )
 
 
+def _build_schema_dataframe(columns: list[dict[str, Any]]) -> pd.DataFrame:
+    """Transform full column metadata into the schema tab table."""
+    return pd.DataFrame(
+        [
+            {
+                "Column": column["column_name"],
+                "Ordinal": (
+                    column.get("ordinal_position")
+                    if column.get("ordinal_position") is not None
+                    else "n/a"
+                ),
+                "Type": column["data_type"],
+                "Required": "Yes" if column["is_required"] else "No",
+                "Glossary": column.get("glossary_term_id") or "n/a",
+                "Null Rate": _format_ratio(column.get("null_rate")),
+                "Distinct": (
+                    column.get("distinct_count")
+                    if column.get("distinct_count") is not None
+                    else "n/a"
+                ),
+                "PII Flag": "Yes" if column.get("pii_flag") else "No",
+                "Sample Values": ", ".join(column.get("sample_values") or []) or "n/a",
+            }
+            for column in columns
+        ]
+    )
+
+
 def _build_checks_dataframe(check_results: list[dict[str, Any]]) -> pd.DataFrame:
     """Transform check payloads into a drill-down table."""
     return pd.DataFrame(
@@ -500,26 +580,52 @@ def _build_checks_dataframe(check_results: list[dict[str, Any]]) -> pd.DataFrame
     )
 
 
-def _compute_30d_slo(runs: list[dict[str, Any]]) -> float | None:
-    """Average successful pass rates in the latest 30-day window."""
-    eligible_runs = [
-        run for run in runs if run["status"] == "succeeded" and run["pass_rate"] is not None
-    ]
-    if not eligible_runs:
-        return None
+def _build_quarantine_dataframe(quarantine_rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """Flatten quarantine payloads into a reviewable table."""
+    flattened_rows: list[dict[str, Any]] = []
+    for row in quarantine_rows:
+        payload = {str(key): value for key, value in row.get("row_payload", {}).items()}
+        flattened_rows.append(
+            {
+                "Business Date": row["business_date"],
+                "Rule": row["rule_id"],
+                "Run ID": row["run_id"],
+                **payload,
+            }
+        )
+    return pd.DataFrame(flattened_rows)
 
-    latest_business_date = max(
-        date.fromisoformat(str(run["business_date"])) for run in eligible_runs
-    )
-    cutoff_date = latest_business_date - timedelta(days=29)
-    pass_rates = [
-        float(run["pass_rate"])
-        for run in eligible_runs
-        if date.fromisoformat(str(run["business_date"])) >= cutoff_date
-    ]
-    if not pass_rates:
-        return None
-    return sum(pass_rates) / len(pass_rates)
+
+def _build_lineage_tables(
+    dataset_id: str,
+    lineage_graph: dict[str, Any],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Build one-hop upstream and downstream lineage tables for one dataset."""
+    nodes_by_id = {node["node_id"]: node for node in lineage_graph.get("nodes", [])}
+    upstream_rows: list[dict[str, Any]] = []
+    downstream_rows: list[dict[str, Any]] = []
+
+    for edge in lineage_graph.get("edges", []):
+        from_node = nodes_by_id.get(edge["from_node_id"], {})
+        to_node = nodes_by_id.get(edge["to_node_id"], {})
+        if str(to_node.get("dataset_id")) == dataset_id:
+            upstream_rows.append(
+                {
+                    "Source": from_node.get("label") or from_node.get("node_id") or "unknown",
+                    "Layer": from_node.get("layer") or "unknown",
+                    "Transformation": edge.get("transformation") or "n/a",
+                }
+            )
+        if str(from_node.get("dataset_id")) == dataset_id:
+            downstream_rows.append(
+                {
+                    "Target": to_node.get("label") or to_node.get("node_id") or "unknown",
+                    "Layer": to_node.get("layer") or "unknown",
+                    "Transformation": edge.get("transformation") or "n/a",
+                }
+            )
+
+    return pd.DataFrame(upstream_rows), pd.DataFrame(downstream_rows)
 
 
 def _format_run_option(run_id: str, runs: list[dict[str, Any]]) -> str:

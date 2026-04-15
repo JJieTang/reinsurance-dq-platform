@@ -139,6 +139,11 @@ def _render_status_workspace(
     selected_owner_teams: list[str],
 ) -> None:
     """Render one status-specific incidents tab."""
+    if status == "acknowledged":
+        st.caption(
+            "Acknowledged incidents appear after a person manually triages an incident "
+            "and changes its status from Open."
+        )
     try:
         incidents = get_incidents(status=status, limit=200)
     except APIClientError as exc:

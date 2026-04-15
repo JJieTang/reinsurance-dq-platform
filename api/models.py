@@ -126,6 +126,18 @@ class DatasetTrendResponse(BaseModel):
     series: list[RuleTrendSeriesResponse] = Field(default_factory=list)
 
 
+class QuarantineRowResponse(BaseModel):
+    """One quarantined row captured for a failed rule."""
+
+    quarantine_id: str
+    run_id: str
+    dataset_id: str
+    rule_id: str
+    business_date: date
+    captured_at: datetime
+    row_payload: dict[str, object] = Field(default_factory=dict)
+
+
 IncidentStatus = Literal["open", "acknowledged", "resolved"]
 IncidentStatusFilter = Literal["open", "acknowledged", "resolved", "all"]
 

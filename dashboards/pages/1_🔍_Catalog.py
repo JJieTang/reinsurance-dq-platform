@@ -32,7 +32,7 @@ def main() -> None:
         ).strip()
     with toolbar_right:
         st.write("")
-        if st.button("Refresh", use_container_width=True):
+        if st.button("Refresh", width="stretch"):
             clear_dashboard_caches()
             st.rerun()
 

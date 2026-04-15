@@ -20,6 +20,7 @@ from api.models import (
     LineageEdgeResponse,
     LineageNodeResponse,
     LineageResponse,
+    QuarantineRowResponse,
     RuleTrendPointResponse,
     RuleTrendSeriesResponse,
 )
@@ -180,6 +181,23 @@ def create_app(store: Metastore | None = None) -> FastAPI:
             days=days,
             series=list(series_by_rule.values()),
         )
+
+    @app.get(
+        "/datasets/{dataset_id}/quarantine",
+        response_model=list[QuarantineRowResponse],
+        tags=["datasets"],
+    )
+    def get_dataset_quarantine(
+        dataset_id: str,
+        limit: int = Query(default=50, ge=1, le=200),
+        metastore: Metastore = Depends(get_metastore),
+    ) -> list[QuarantineRowResponse]:
+        """Return recent quarantined row samples for one dataset."""
+        _get_dataset_summary_or_404(metastore, dataset_id)
+        return [
+            QuarantineRowResponse.model_validate(record)
+            for record in metastore.list_quarantine_rows(dataset_id=dataset_id, limit=limit)
+        ]
 
     @app.get("/incidents", response_model=list[IncidentResponse], tags=["incidents"])
     def list_incidents(

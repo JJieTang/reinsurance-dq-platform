@@ -14,18 +14,11 @@ from dashboards.api_client import (
     get_datasets,
     get_incidents,
 )
+from dashboards.ui_support import CERTIFICATION_COLORS, compute_30d_slo
 
 DOMAIN_ORDER = {
     "underwriting": 0,
     "claims": 1,
-}
-
-CERTIFICATION_COLORS = {
-    "gold": "#8a6b00",
-    "silver": "#51606f",
-    "bronze": "#8b5a2b",
-    "uncertified": "#8f2d2d",
-    "deprecated": "#6a3ca0",
 }
 
 
@@ -77,8 +70,7 @@ def main() -> None:
     schema_drift_count = sum(
         1
         for incident in open_incidents
-        if str(incident["rule_id"]).startswith("system.schema_drift")
-        or str(incident["rule_id"]).startswith("schema_drift.")
+        if _is_schema_related_incident(incident)
     )
 
     metric_columns = st.columns(3)
@@ -118,7 +110,7 @@ def main() -> None:
                 _render_dataset_card(
                     dataset=dataset,
                     latest_run=latest_run,
-                    slo_30d=_compute_30d_slo(runs),
+                    slo_30d=compute_30d_slo(runs),
                 )
 
 
@@ -216,6 +208,21 @@ def _apply_home_styles() -> None:
         </style>
         """,
         unsafe_allow_html=True,
+    )
+
+
+def _is_schema_related_incident(incident: dict[str, Any]) -> bool:
+    """Return whether an incident should contribute to the schema drift pillar."""
+    rule_id = str(incident.get("rule_id") or "").lower()
+    title = str(incident.get("title") or "").lower()
+    description = str(incident.get("description") or "").lower()
+    return (
+        rule_id.startswith("system.schema_drift")
+        or rule_id.startswith("schema_drift.")
+        or rule_id.startswith("schema_contract.")
+        or "schema drift" in title
+        or "schema" in title
+        or "schema" in description
     )
 
 
@@ -327,28 +334,6 @@ def _is_stale_dataset(
     freshness_lag = anchor_business_date - latest_business_date
     allowed_lag = timedelta(hours=int(dataset["sla_freshness_hours"]))
     return freshness_lag > allowed_lag
-
-
-def _compute_30d_slo(runs: list[dict[str, Any]]) -> float | None:
-    """Average successful run pass rates within the last 30 business days."""
-    eligible_runs = [
-        run for run in runs if run["status"] == "succeeded" and run["pass_rate"] is not None
-    ]
-    if not eligible_runs:
-        return None
-
-    latest_business_date = max(
-        date.fromisoformat(str(run["business_date"])) for run in eligible_runs
-    )
-    cutoff_date = latest_business_date - timedelta(days=29)
-    pass_rates = [
-        float(run["pass_rate"])
-        for run in eligible_runs
-        if date.fromisoformat(str(run["business_date"])) >= cutoff_date
-    ]
-    if not pass_rates:
-        return None
-    return sum(pass_rates) / len(pass_rates)
 
 
 main()

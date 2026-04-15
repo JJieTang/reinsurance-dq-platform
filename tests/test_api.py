@@ -325,6 +325,21 @@ def test_get_lineage_returns_nodes_and_edges(tmp_path: Path) -> None:
     }
 
 
+def test_get_dataset_quarantine_returns_decoded_row_payloads(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/datasets/claims/quarantine", params={"limit": 2})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload) == 2
+    assert payload[0]["dataset_id"] == "claims"
+    assert payload[0]["rule_id"] == "referential.contract_id"
+    assert payload[0]["row_payload"]["claim_id"] == "CLM-003"
+    assert payload[1]["row_payload"]["contract_id"] is None
+
+
 def test_search_returns_matching_datasets_ordered_by_relevance(tmp_path: Path) -> None:
     app, _store, _seeded = build_seeded_api_app(tmp_path)
 
@@ -636,6 +651,24 @@ def seed_api_store(store: Metastore) -> dict[str, str]:
         to_dataset_id="claims",
         transformation="Aggregated profitability reporting.",
     )
+    _insert_quarantine_row(
+        store=store,
+        quarantine_id="q-001",
+        run_id=day_2_run_id,
+        dataset_id="claims",
+        rule_id="completeness.contract_id",
+        business_date=date(2025, 1, 2),
+        row_payload={"claim_id": "CLM-002", "contract_id": None},
+    )
+    _insert_quarantine_row(
+        store=store,
+        quarantine_id="q-002",
+        run_id=day_2_run_id,
+        dataset_id="claims",
+        rule_id="referential.contract_id",
+        business_date=date(2025, 1, 2),
+        row_payload={"claim_id": "CLM-003", "contract_id": "CTR-MISSING"},
+    )
     return {
         "claims_failed_run_id": claims_failed_run_id,
         "contracts_run_id": contracts_run_id,
@@ -768,5 +801,39 @@ def _insert_lineage_edge(
             to_dataset_id,
             transformation,
             datetime(2025, 1, 2, 11, 0, tzinfo=timezone.utc),
+        ],
+    )
+
+
+def _insert_quarantine_row(
+    store: Metastore,
+    quarantine_id: str,
+    run_id: str,
+    dataset_id: str,
+    rule_id: str,
+    business_date: date,
+    row_payload: dict[str, object],
+) -> None:
+    store.connect().execute(
+        """
+        INSERT INTO quarantine (
+            quarantine_id,
+            run_id,
+            dataset_id,
+            rule_id,
+            business_date,
+            captured_at,
+            row_payload
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            quarantine_id,
+            run_id,
+            dataset_id,
+            rule_id,
+            business_date,
+            datetime(2025, 1, 2, 12, 0, tzinfo=timezone.utc),
+            json.dumps(row_payload),
         ],
     )

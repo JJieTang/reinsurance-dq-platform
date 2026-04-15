@@ -72,6 +72,20 @@ def get_dataset_trend(dataset_id: str, days: int = 30) -> dict[str, Any]:
 
 
 @st.cache_data(ttl=30, show_spinner=False)
+def get_dataset_quarantine(dataset_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Return recent quarantined row samples for one dataset."""
+    payload = _get_json(f"/datasets/{dataset_id}/quarantine", {"limit": limit})
+    return _expect_list(payload, f"quarantine rows for dataset '{dataset_id}'")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def get_lineage_graph() -> dict[str, Any]:
+    """Return the full lineage graph for lineage pages and mini previews."""
+    payload = _get_json("/lineage")
+    return _expect_object(payload, "lineage graph")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def search_datasets(query: str, limit: int = 20) -> list[dict[str, Any]]:
     """Return search-ranked dataset results for catalog exploration."""
     payload = _get_json("/search", {"q": query, "limit": limit})

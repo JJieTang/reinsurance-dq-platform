@@ -78,7 +78,7 @@ def profile_dataset(
         "column_count": len(df.columns),
         "columns": column_profiles,
         "status": "completed",
-        "details": f"Profiled {len(column_profiles)} columns.",
+        "details": _build_profile_details(total_rows=total_rows, column_count=len(column_profiles)),
     }
 
 
@@ -98,3 +98,11 @@ def _normalize_sample_value(value: object) -> str:
     if value is None:
         return "null"
     return str(value)
+
+
+def _build_profile_details(*, total_rows: int, column_count: int) -> str:
+    if column_count == 0:
+        return "Profiled an empty schema with no columns."
+    if total_rows == 0:
+        return f"Profiled {column_count} columns from an empty dataset."
+    return f"Profiled {column_count} columns across {total_rows} rows."

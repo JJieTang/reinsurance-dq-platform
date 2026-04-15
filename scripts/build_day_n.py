@@ -56,16 +56,16 @@ class DayScenario:
 
 
 DAY_SCENARIOS = {
-    1: DayScenario(0.05, 0.03, 0.01, 0.01, 0.01, 1.0, False),
-    2: DayScenario(0.05, 0.03, 0.01, 0.01, 0.01, 1.0, False),
-    3: DayScenario(0.05, 0.03, 0.01, 0.01, 0.01, 1.0, False),
-    4: DayScenario(0.07, 0.03, 0.01, 0.01, 0.01, 1.0, False),
-    5: DayScenario(0.09, 0.03, 0.01, 0.01, 0.01, 1.0, False),
-    6: DayScenario(0.09, 0.03, 0.01, 0.01, 0.01, 1.0, True),
-    7: DayScenario(0.09, 0.03, 0.01, 0.01, 0.01, 0.60, True),
-    8: DayScenario(0.03, 0.03, 0.01, 0.01, 0.01, 0.90, True),
-    9: DayScenario(0.01, 0.03, 0.01, 0.01, 0.01, 1.0, True),
-    10: DayScenario(0.00, 0.00, 0.00, 0.00, 0.00, 1.0, True),
+    1: DayScenario(0.02, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    2: DayScenario(0.02, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    3: DayScenario(0.02, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    4: DayScenario(0.04, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    5: DayScenario(0.06, 0.03, 0.01, 0.01, 0.01, 1.0, False),
+    6: DayScenario(0.06, 0.03, 0.01, 0.01, 0.01, 1.0, True),
+    7: DayScenario(0.06, 0.03, 0.01, 0.01, 0.01, 0.60, True),
+    8: DayScenario(0.06, 0.03, 0.01, 0.01, 0.01, 0.75, True),
+    9: DayScenario(0.06, 0.03, 0.01, 0.01, 0.01, 1.0, True),
+    10: DayScenario(0.00, 0.00, 0.00, 0.00, 0.00, 1.0, False),
 }
 
 

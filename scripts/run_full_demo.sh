@@ -17,6 +17,10 @@ fi
 mkdir -p "$(dirname "$DB_PATH")"
 rm -f "$DB_PATH" "$DB_PATH.wal"
 
+echo "Rebuilding day-by-day demo data"
+"$PYTHON_BIN" scripts/build_day_n.py --all
+
+echo
 echo "Seeding metastore into $DB_PATH"
 "$PYTHON_BIN" -m src.cli seed --db-path "$DB_PATH"
 

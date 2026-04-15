@@ -127,6 +127,7 @@ class DatasetTrendResponse(BaseModel):
 
 
 IncidentStatus = Literal["open", "acknowledged", "resolved"]
+IncidentStatusFilter = Literal["open", "acknowledged", "resolved", "all"]
 
 
 class IncidentResponse(BaseModel):
@@ -201,9 +202,3 @@ class LineageResponse(BaseModel):
 
     nodes: list[LineageNodeResponse] = Field(default_factory=list)
     edges: list[LineageEdgeResponse] = Field(default_factory=list)
-
-
-class SearchResultResponse(DatasetSummaryResponse):
-    """Dataset search result with a lightweight relevance score."""
-
-    search_score: int

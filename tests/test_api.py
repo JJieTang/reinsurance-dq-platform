@@ -123,6 +123,21 @@ def test_get_dataset_checks_returns_one_run_of_rule_results(tmp_path: Path) -> N
     assert payload[0]["passed"] is True
 
 
+def test_get_dataset_checks_returns_empty_list_for_existing_run_without_checks(
+    tmp_path: Path,
+) -> None:
+    app, _store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/datasets/claims/checks",
+            params={"run_id": seeded["claims_failed_run_id"]},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
 def test_get_dataset_trend_groups_points_by_rule(tmp_path: Path) -> None:
     app, _store, _seeded = build_seeded_api_app(tmp_path)
 
@@ -150,7 +165,20 @@ def test_get_dataset_checks_returns_404_for_unknown_run(tmp_path: Path) -> None:
         response = client.get("/datasets/claims/checks", params={"run_id": "missing-run"})
 
     assert response.status_code == 404
-    assert "No checks found" in response.json()["detail"]
+    assert "Run 'missing-run' was not found." == response.json()["detail"]
+
+
+def test_get_dataset_checks_rejects_run_id_from_another_dataset(tmp_path: Path) -> None:
+    app, _store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/datasets/claims/checks",
+            params={"run_id": seeded["contracts_run_id"]},
+        )
+
+    assert response.status_code == 400
+    assert "belongs to dataset 'contracts'" in response.json()["detail"]
 
 
 def test_list_incidents_defaults_to_open_only(tmp_path: Path) -> None:
@@ -166,6 +194,20 @@ def test_list_incidents_defaults_to_open_only(tmp_path: Path) -> None:
     assert payload[0]["dataset_id"] == "claims"
 
 
+def test_list_incidents_accepts_all_statuses_filter(tmp_path: Path) -> None:
+    app, _store, seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/incidents", params={"status": "all"})
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert {incident["incident_id"] for incident in payload} == {
+        seeded["open_incident_id"],
+        seeded["resolved_incident_id"],
+    }
+
+
 def test_list_incidents_supports_status_and_owner_filters(tmp_path: Path) -> None:
     app, _store, seeded = build_seeded_api_app(tmp_path)
 
@@ -179,6 +221,15 @@ def test_list_incidents_supports_status_and_owner_filters(tmp_path: Path) -> Non
     payload = response.json()
     assert [incident["incident_id"] for incident in payload] == [seeded["resolved_incident_id"]]
     assert payload[0]["resolved_at"] == "2025-01-02"
+
+
+def test_list_incidents_rejects_blank_status_value(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        response = client.get("/incidents", params={"status": ""})
+
+    assert response.status_code == 422
 
 
 def test_patch_incident_updates_triage_fields_without_touching_first_seen(tmp_path: Path) -> None:
@@ -283,7 +334,6 @@ def test_search_returns_matching_datasets_ordered_by_relevance(tmp_path: Path) -
     assert response.status_code == 200
     payload = response.json()
     assert [dataset["dataset_id"] for dataset in payload] == ["claims"]
-    assert payload[0]["search_score"] >= 150
     assert payload[0]["open_incident_count"] == 1
 
 
@@ -306,6 +356,29 @@ def test_get_glossary_term_returns_404_for_unknown_term(tmp_path: Path) -> None:
 
     assert response.status_code == 404
     assert "was not found" in response.json()["detail"]
+
+
+def test_dataset_and_glossary_lists_support_limit_parameter(tmp_path: Path) -> None:
+    app, _store, _seeded = build_seeded_api_app(tmp_path)
+
+    with TestClient(app) as client:
+        datasets_response = client.get("/datasets", params={"limit": 1})
+        glossary_response = client.get("/glossary", params={"limit": 1})
+
+    assert datasets_response.status_code == 200
+    assert len(datasets_response.json()) == 1
+    assert glossary_response.status_code == 200
+    assert len(glossary_response.json()) == 1
+
+
+def test_localhost_origin_receives_cors_header(tmp_path: Path) -> None:
+    app = create_app(store=Metastore(tmp_path / "metastore.duckdb"))
+
+    with TestClient(app) as client:
+        response = client.get("/health", headers={"Origin": "http://localhost:8501"})
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:8501"
 
 
 def build_seeded_api_app(tmp_path: Path) -> tuple[object, Metastore, dict[str, str]]:
@@ -455,6 +528,17 @@ def seed_api_store(store: Metastore) -> dict[str, str]:
         schema_hash="schema-claims-v2",
         pass_rate=1.0,
     )
+    claims_failed_run_id = store.start_run(
+        "claims",
+        date(2024, 12, 31),
+        started_at=datetime(2024, 12, 31, 8, 0, tzinfo=timezone.utc),
+    )
+    store.finish_run(
+        run_id=claims_failed_run_id,
+        status="failed",
+        finished_at=datetime(2024, 12, 31, 8, 3, tzinfo=timezone.utc),
+        error_message="Upstream file missing; checks were not executed.",
+    )
 
     contracts_run_id = store.start_run(
         "contracts",
@@ -553,6 +637,8 @@ def seed_api_store(store: Metastore) -> dict[str, str]:
         transformation="Aggregated profitability reporting.",
     )
     return {
+        "claims_failed_run_id": claims_failed_run_id,
+        "contracts_run_id": contracts_run_id,
         "open_incident_id": open_incident_id,
         "resolved_incident_id": resolved_incident_id,
     }

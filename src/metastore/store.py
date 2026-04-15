@@ -236,7 +236,59 @@ class Metastore:
             "glossary_coverage": row[13],
         }
 
-    def list_datasets(self) -> list[dict[str, Any]]:
+    def get_dataset_summary_record(self, dataset_id: str) -> dict[str, Any] | None:
+        """Return one dataset summary row including current open incident count."""
+        row = self.connect().execute(
+            """
+            SELECT datasets.dataset_id,
+                   datasets.dataset_name,
+                   datasets.domain,
+                   datasets.tier,
+                   datasets.sensitivity,
+                   datasets.owner_team,
+                   datasets.business_owner,
+                   datasets.data_steward,
+                   datasets.sla_freshness_hours,
+                   datasets.description,
+                   datasets.source_path,
+                   datasets.current_schema_hash,
+                   datasets.certification,
+                   datasets.glossary_coverage,
+                   COALESCE(incident_counts.open_incident_count, 0) AS open_incident_count
+            FROM datasets
+            LEFT JOIN (
+                SELECT dataset_id, COUNT(*) AS open_incident_count
+                FROM incidents
+                WHERE status = 'open'
+                GROUP BY dataset_id
+            ) AS incident_counts
+              ON datasets.dataset_id = incident_counts.dataset_id
+            WHERE datasets.dataset_id = ?
+            """,
+            [dataset_id],
+        ).fetchone()
+        if row is None:
+            return None
+
+        return {
+            "dataset_id": row[0],
+            "dataset_name": row[1],
+            "domain": row[2],
+            "tier": row[3],
+            "sensitivity": row[4],
+            "owner_team": row[5],
+            "business_owner": row[6],
+            "data_steward": row[7],
+            "sla_freshness_hours": row[8],
+            "description": row[9],
+            "source_path": row[10],
+            "current_schema_hash": row[11],
+            "certification": row[12],
+            "glossary_coverage": row[13],
+            "open_incident_count": row[14],
+        }
+
+    def list_datasets(self, limit: int = 100) -> list[dict[str, Any]]:
         """Return all datasets with their current open incident count."""
         rows = self.connect().execute(
             """
@@ -264,7 +316,9 @@ class Metastore:
             ) AS incident_counts
               ON datasets.dataset_id = incident_counts.dataset_id
             ORDER BY datasets.domain, datasets.dataset_name, datasets.dataset_id
-            """
+            LIMIT ?
+            """,
+            [limit],
         ).fetchall()
         return [
             {
@@ -428,6 +482,41 @@ class Metastore:
             for row in rows
         ]
 
+    def get_run_record(self, run_id: str) -> dict[str, Any] | None:
+        """Return one run record so API handlers can validate cross-resource references."""
+        row = self.connect().execute(
+            """
+            SELECT run_id,
+                   dataset_id,
+                   business_date,
+                   status,
+                   started_at,
+                   finished_at,
+                   row_count,
+                   schema_hash,
+                   pass_rate,
+                   error_message
+            FROM runs
+            WHERE run_id = ?
+            """,
+            [run_id],
+        ).fetchone()
+        if row is None:
+            return None
+
+        return {
+            "run_id": row[0],
+            "dataset_id": row[1],
+            "business_date": row[2],
+            "status": row[3],
+            "started_at": row[4],
+            "finished_at": row[5],
+            "row_count": row[6],
+            "schema_hash": row[7],
+            "pass_rate": row[8],
+            "error_message": row[9],
+        }
+
     def list_dataset_rule_trends(
         self,
         dataset_id: str,
@@ -480,7 +569,7 @@ class Metastore:
             return None
         return row[0]
 
-    def list_glossary_terms(self) -> list[dict[str, Any]]:
+    def list_glossary_terms(self, limit: int = 100) -> list[dict[str, Any]]:
         """Return all glossary terms with their dataset-column usage links."""
         rows = self.connect().execute(
             """
@@ -494,7 +583,9 @@ class Metastore:
                    updated_at
             FROM glossary_terms
             ORDER BY domain, term_name, term_id
-            """
+            LIMIT ?
+            """,
+            [limit],
         ).fetchall()
         return [
             {
@@ -659,7 +750,6 @@ class Metastore:
                 "certification": row[12],
                 "glossary_coverage": row[13],
                 "open_incident_count": row[14],
-                "search_score": row[15],
             }
             for row in rows
         ]
@@ -751,6 +841,7 @@ class Metastore:
         dataset_id: str | None = None,
         severity: str | None = None,
         owner_team: str | None = None,
+        limit: int = 100,
     ) -> list[dict[str, Any]]:
         """Return incident rows as dictionaries for CLI and API consumers."""
         query = """
@@ -788,7 +879,8 @@ class Metastore:
             parameters.append(owner_team)
         if filters:
             query += " WHERE " + " AND ".join(filters)
-        query += " ORDER BY updated_at DESC, incident_id"
+        query += " ORDER BY updated_at DESC, incident_id LIMIT ?"
+        parameters.append(limit)
 
         rows = self.connect().execute(query, parameters).fetchall()
         return [

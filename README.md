@@ -54,9 +54,13 @@ src/
 tests/
 ```
 
+## API Notes
+
+- Dataset search uses a denormalized DuckDB `LIKE`-based fallback over `search_document` so the prototype stays stable without depending on DuckDB FTS extensions.
+- Incident notes are stored as current-state free-form text. Full audit history of note edits is intentionally left as future work for the prototype.
+
 ## Next Steps
 
 - Add the Kaggle source files to `data/raw/source/`
 - Draw and save `docs/architecture.png`
 - Build the Day 1 synthetic data generator and dataset contracts
-

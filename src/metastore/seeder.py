@@ -26,6 +26,8 @@ LINEAGE_PATH = PROJECT_ROOT / "config" / "lineage.yaml"
 
 @dataclass(frozen=True, slots=True)
 class SeedSummary:
+    """Small summary payload returned after seeding the metastore."""
+
     db_path: Path
     dataset_count: int
     glossary_count: int
@@ -34,29 +36,42 @@ class SeedSummary:
 
 
 def utc_now() -> datetime:
+    """Return the current UTC timestamp for metastore seed writes."""
     return datetime.now(timezone.utc)
 
 
 def read_yaml_mapping(path: Path) -> dict[str, Any]:
-    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Read one YAML file and require a top-level mapping payload."""
+    if not path.exists():
+        raise ValueError(f"config file does not exist: {path}")
+
+    try:
+        payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"invalid YAML in {path}: {exc}") from exc
+
     if not isinstance(payload, dict):
         raise ValueError(f"expected a top-level mapping in {path}")
     return payload
 
 
 def load_glossary_config(path: Path) -> GlossaryConfig:
+    """Load and validate the glossary configuration file."""
     return _validate_yaml_model(path, GlossaryConfig)
 
 
 def load_owners_config(path: Path) -> OwnersConfig:
+    """Load and validate the owners/team configuration file."""
     return _validate_yaml_model(path, OwnersConfig)
 
 
 def load_lineage_config(path: Path) -> LineageConfig:
+    """Load and validate the lineage configuration file."""
     return _validate_yaml_model(path, LineageConfig)
 
 
 def dataset_record_from_contract(contract: DatasetContract) -> dict[str, Any]:
+    """Convert one dataset contract into the metastore dataset row shape."""
     dataset = contract.dataset
     glossary_links = sum(1 for column in contract.schema_contract if column.glossary_term)
     glossary_coverage = glossary_links / len(contract.schema_contract)
@@ -77,6 +92,7 @@ def dataset_record_from_contract(contract: DatasetContract) -> dict[str, Any]:
 
 
 def seed_columns(store: Metastore, contract: DatasetContract) -> None:
+    """Seed the declared contract columns for one dataset into DuckDB."""
     now = utc_now()
     connection = store.connect()
 
@@ -116,6 +132,7 @@ def seed_columns(store: Metastore, contract: DatasetContract) -> None:
 
 
 def seed_glossary_terms(store: Metastore, glossary_path: Path) -> None:
+    """Upsert glossary terms and their dataset-column usage metadata."""
     now = utc_now()
     glossary = load_glossary_config(glossary_path)
     connection = store.connect()
@@ -156,6 +173,7 @@ def seed_glossary_terms(store: Metastore, glossary_path: Path) -> None:
 
 
 def seed_teams(store: Metastore, owners_path: Path) -> None:
+    """Upsert team ownership metadata from the owners configuration."""
     now = utc_now()
     owners = load_owners_config(owners_path)
     connection = store.connect()
@@ -196,6 +214,7 @@ def seed_teams(store: Metastore, owners_path: Path) -> None:
 
 
 def seed_lineage(store: Metastore, lineage_path: Path) -> None:
+    """Upsert declared lineage edges after validating referenced nodes exist."""
     now = utc_now()
     lineage = load_lineage_config(lineage_path)
     nodes = {node.id: node for node in lineage.nodes}
@@ -254,6 +273,7 @@ def validate_contract_glossary_terms(
     contracts: list[DatasetContract],
     glossary_terms: list[GlossaryTermConfig],
 ) -> None:
+    """Ensure every glossary term referenced by contracts exists in the glossary config."""
     valid_term_ids = {term.id for term in glossary_terms}
     missing_refs: list[str] = []
 
@@ -270,6 +290,7 @@ def validate_contract_glossary_terms(
 
 
 def seed_metastore(db_path: Path = DEFAULT_DB_PATH) -> SeedSummary:
+    """Seed datasets, columns, glossary, teams, and lineage into one metastore file."""
     store = Metastore(db_path)
     contracts = load_all_contracts()
     glossary = load_glossary_config(GLOSSARY_PATH)
@@ -303,6 +324,7 @@ def seed_metastore(db_path: Path = DEFAULT_DB_PATH) -> SeedSummary:
 
 
 def render_seed_summary(summary: SeedSummary) -> list[str]:
+    """Format the seed result for CLI-friendly console output."""
     return [
         f"Seeded {summary.dataset_count} datasets into {summary.db_path}",
         f"Seeded {summary.glossary_count} glossary terms",
@@ -312,6 +334,7 @@ def render_seed_summary(summary: SeedSummary) -> list[str]:
 
 
 def _validate_yaml_model(path: Path, model_type: type[Any]) -> Any:
+    """Validate one YAML mapping against a Pydantic config model."""
     payload = read_yaml_mapping(path)
     try:
         return model_type.model_validate(payload)
@@ -320,4 +343,4 @@ def _validate_yaml_model(path: Path, model_type: type[Any]) -> Any:
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
             for error in exc.errors()
         )
-        raise ValueError(f"invalid config in {path}: {details}") from exc
+        raise ValueError(f"invalid {model_type.__name__} config in {path}: {details}") from exc

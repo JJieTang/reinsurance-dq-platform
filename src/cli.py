@@ -191,6 +191,7 @@ def backfill(
 
 
 def main() -> None:
+    """Run the Typer application entry point."""
     app()
 
 

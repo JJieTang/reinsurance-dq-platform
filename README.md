@@ -35,9 +35,8 @@ flowchart TD
 | `api/` | Exposes the metastore through typed FastAPI endpoints. |
 | `dashboards/` | Renders operational and catalog views in Streamlit. |
 
-## What This Project Demonstrates
 
-For a resume or portfolio review, the strongest signals are:
+## What This Project Demonstrates
 
 - designing a multi-layer data application instead of a single script
 - using PySpark for rule execution and backfills
@@ -46,17 +45,6 @@ For a resume or portfolio review, the strongest signals are:
 - building an interactive UI for catalog and operational use cases
 - writing tests around pipeline logic, contracts, API endpoints, incidents, and certification
 
-## Foundry-Style Conceptual Mapping
-
-If your team uses Palantir Foundry, the core ideas map fairly directly to familiar platform concepts:
-
-| This project | Rough analogue |
-| --- | --- |
-| DuckDB metastore | Metadata store / catalog backbone |
-| business-date pipeline runs | Backfills and scheduled transform runs |
-| YAML contracts | Dataset expectations and semantic contracts |
-| incident state machine | Operational alerting and triage workflow |
-| Streamlit scorecards | Internal data product or operational workshop UI |
 
 ## Key Features
 
@@ -275,4 +263,3 @@ tests/                Unit and integration-style tests
 - Add auth and role-based actions to the API/UI layer
 - Replace text search fallback with stronger search/indexing
 - Add outbound alerting integrations for incident creation
-- Expand documentation in `docs/` with architecture and decision records

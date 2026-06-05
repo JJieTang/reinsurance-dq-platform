@@ -50,6 +50,7 @@ skip_empty = true
 
 [tool.setuptools]
 packages = [
+  "dashboards",
   "src",
   "src.certification",
   "src.contracts",

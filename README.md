@@ -13,6 +13,10 @@ PySpark, DuckDB, FastAPI, and Streamlit prototype for a reinsurance data quality
 
 This project simulates what an internal data platform can look like when data quality is treated as an operational product, not just a notebook or a one-off validation script. It generates a 10-business-day history for three insurance datasets, backfills each day through a PySpark pipeline, persists metadata and rule results in DuckDB, exposes the metastore through FastAPI, and lets users explore the system in a seven-page Streamlit UI.
 
+## Demo
+
+![Reinsurance DQ dashboard walkthrough](docs/assets/dashboard-demo.gif)
+
 ## Architecture
 
 ```mermaid
